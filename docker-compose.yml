@@ -1,0 +1,15 @@
+services:
+  postgres:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: lifesync
+      POSTGRES_PASSWORD: lifesync
+      POSTGRES_DB: lifesync
+    ports:
+      - "5432:5432"
+    volumes:
+      - lifesync_pgdata:/var/lib/postgresql/data
+
+volumes:
+  lifesync_pgdata:
