@@ -40,3 +40,4 @@ credentials.json
 service-account*.json
 docs/implementation.md
 CLAUDE.md
+docs/To_Dos.md

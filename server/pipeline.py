@@ -5,6 +5,7 @@ from psycopg import Connection
 import parsing.extract as extraction
 from parsing.errors import ExtractionError
 from parsing.schema import ExtractedMeal, ExtractedWorkout
+from server.summary import recompute_daily_summary
 
 INSERT_MEAL = """
     INSERT INTO meals (raw_entry_id, description, calories, protein_g, carbs_g, fat_g, logged_at)
@@ -41,19 +42,25 @@ def process_entry(
         # Nothing to extract; 'parsed' here means "nothing outstanding",
         # not "extraction ran".
         conn.execute(MARK_PARSED, {"id": raw_entry_id})
-        return
-
-    extractor = extractor or extraction.extract
-    try:
-        result = extractor(raw_text, entry_type)
-    except ExtractionError as exc:
-        conn.execute(MARK_FAILED, {"id": raw_entry_id, "error": str(exc)})
-        return
-
-    params = {"raw_entry_id": raw_entry_id, "logged_at": logged_at, **result.model_dump()}
-    if entry_type == "food":
-        conn.execute(INSERT_MEAL, params)
     else:
-        conn.execute(INSERT_WORKOUT, params)
+        extractor = extractor or extraction.extract
+        try:
+            result = extractor(raw_text, entry_type)
+        except ExtractionError as exc:
+            conn.execute(MARK_FAILED, {"id": raw_entry_id, "error": str(exc)})
+        else:
+            params = {
+                "raw_entry_id": raw_entry_id,
+                "logged_at": logged_at,
+                **result.model_dump(),
+            }
+            if entry_type == "food":
+                conn.execute(INSERT_MEAL, params)
+            else:
+                conn.execute(INSERT_WORKOUT, params)
+            conn.execute(MARK_PARSED, {"id": raw_entry_id})
 
-    conn.execute(MARK_PARSED, {"id": raw_entry_id})
+    # Runs for every entry regardless of parse outcome: food_streak_day /
+    # workout_streak_day reflect an entry being *logged*, not successfully
+    # parsed (see server/summary.py).
+    recompute_daily_summary(conn, logged_at.date())

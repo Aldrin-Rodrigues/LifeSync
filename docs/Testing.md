@@ -241,6 +241,44 @@ old assertion was testing behavior that no longer exists.
 
 ## §7 — `daily_summary` recompute
 
+Runs synchronously at the end of every `process_entry` call (Task 6),
+regardless of entry type or parse outcome — `food_streak_day` /
+`workout_streak_day` are derived from `raw_entries` (an entry was
+*logged*), not from `meals`/`workouts` (which only exist on a successful
+parse).
+
+```bash
+.venv/bin/pytest tests/test_summary.py -v
+# ^ expect 3 passed
+```
+
+Coverage: a food entry + a workout entry on the same day produce exactly
+one `daily_summary` row with correct totals; a `rest` entry alone sets
+`rest_day` and `workout_streak_day` true with `workout_count = 0`; a food
+entry that fails to parse still sets `food_streak_day = true` despite no
+`meals` row existing.
+
+Live check:
+
+```bash
+docker compose up -d
+.venv/bin/uvicorn server.main:app --host 127.0.0.1 --port 8000
+TOKEN=$(grep ENTRIES_TOKEN .env | cut -d= -f2)
+
+curl -s -X POST http://127.0.0.1:8000/entries -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"idempotency_key":"66666666-6666-6666-6666-666666666666","entry_type":"food","raw_text":"oatmeal with banana","logged_at":"2026-08-17T08:00:00Z"}'
+curl -s -X POST http://127.0.0.1:8000/entries -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"idempotency_key":"77777777-7777-7777-7777-777777777777","entry_type":"workout","raw_text":"3x10 squats at 60kg","logged_at":"2026-08-17T18:00:00Z"}'
+
+docker exec -i lifesync-postgres-1 psql -U lifesync -d lifesync -c "SELECT * FROM daily_summary;"
+# ^ expect exactly one row for 2026-08-17 with correct totals
+```
+
+Verified 2026-08-18: 3/3 pytest cases (23/23 full suite) pass; live check
+produced exactly one `daily_summary` row combining both entries
+(`total_calories=420`, `workout_count=1`, `food_streak_day=t`,
+`workout_streak_day=t`).
+
 ## §8 — Streak recompute logic
 
 ## §9 — Process resilience
