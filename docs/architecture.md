@@ -41,7 +41,7 @@ for charting. Local-first, no cloud broker, no monthly bills.
              ▼
 ┌─────────────────────────┐
 │  Ollama (local LLM)      │
-│  Llama 3.1 8B / Phi-3-mini│◄── structured extraction, JSON mode
+│  llama3.2 (starting model)│◄── structured extraction, JSON mode
 └────────────┬─────────────┘
              ▼
 ┌─────────────────────────┐
@@ -140,7 +140,7 @@ something later.
 
 | | Established choice | Notes |
 |---|---|---|
-| Local LLM runtime | Ollama + Llama 3.1 8B or Phi-3-mini | Ollama has become the de facto easy path to running local models — it wraps llama.cpp, handles model pulling/quantization, and exposes an OpenAI-compatible-ish REST API. |
+| Local LLM runtime | Ollama + `llama3.2:latest` (in use) | Ollama has become the de facto easy path to running local models — it wraps llama.cpp, handles model pulling/quantization, and exposes an OpenAI-compatible-ish REST API. `llama3.2` was already pulled locally, so it's the starting model for Task 5; not a benchmarked choice over Llama 3.1 8B / Phi-3-mini, just what's on hand. |
 
 **Worth experimenting with:**
 - **llama.cpp directly** — Ollama's underlying engine. More control over
@@ -151,14 +151,16 @@ something later.
   experimenting/eyeballing model output, but Ollama's CLI/REST-first
   design fits your "FastAPI calls it programmatically" use case better as
   the always-on backend.
-- **Newer small models worth benchmarking against Llama 3.1 8B /
-  Phi-3-mini for this specific extraction task:** Qwen2.5-7B-Instruct and
-  Phi-4-mini both post strong structured-output/JSON-mode benchmarks and
-  are worth an afternoon of A/B testing against your actual food/workout
-  logs, since "best general model" rankings don't always predict "best at
-  turning 'had 2 eggs and toast' into `{calories, protein_g, ...}`."
-  Ollama makes swapping the model a one-line config change, so this is
-  cheap to test.
+- **A/B test against other models once real logs exist.** `llama3.2` is
+  the starting point purely because it was already pulled — it hasn't
+  been benchmarked against alternatives for this specific extraction
+  task. Once Task 5/6 produce a stretch of real food/workout logs, worth
+  an afternoon comparing accuracy against Llama 3.1 8B, Phi-3-mini/
+  Phi-4-mini, and Qwen2.5-7B-Instruct, since "best general model"
+  rankings don't always predict "best at turning 'had 2 eggs and toast'
+  into `{calories, protein_g, ...}`." Ollama makes swapping the model a
+  one-line config change, so this is cheap to test later — not blocking
+  for v1.
 - **Structured output enforcement:** Ollama supports JSON-mode/schema
   constraints natively now, and there's also the option of a
   grammar-constrained approach (e.g., via `outlines` or `guidance`) layered

@@ -165,6 +165,36 @@ restoring the `{"key": entry.idempotency_key}` params dict.
 
 ## §5 — Ollama extraction module
 
+```bash
+ollama serve &          # if not already running
+ollama list              # confirm llama3.2:latest is pulled
+
+.venv/bin/pytest tests/test_extraction.py -v
+# ^ expect 2 passed (skipped instead if Ollama isn't reachable)
+```
+
+Manual smoke test:
+
+```bash
+.venv/bin/python -m parsing.cli "2 eggs and toast" --type food
+.venv/bin/python -m parsing.cli "3 sets of 10 squats at 60kg" --type workout
+```
+
+Verified 2026-08-18: both automated tests pass against the real local
+model (`llama3.2:latest`); CLI smoke test on food and workout strings
+produced correctly-shaped, plausible JSON.
+
+**Note on the "malformed input" failure path:** tried feeding the model
+nonsense (`"asdkj qwe zzz"`) expecting `ExtractionError`. It didn't
+error — Ollama's schema-constrained JSON mode guarantees valid *shape*,
+so the model just confidently hallucinated a plausible-looking meal
+("Bread", 120 kcal) instead of refusing. `ExtractionError` still covers
+real failures (Ollama unreachable, output that fails Pydantic validation),
+but it cannot catch confident hallucination on garbage input — that's a
+property of small local LLMs, not a gap in this module. Worth keeping in
+mind for Task 6: a "successful" parse isn't proof the input was
+sensible.
+
 ## §6 — Pipeline wiring (extraction on ingest)
 
 ## §7 — `daily_summary` recompute
