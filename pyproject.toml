@@ -1,0 +1,4 @@
+[tool.pytest.ini_options]
+# Put the repo root on sys.path so tests can `from server.main import app`.
+pythonpath = ["."]
+testpaths = ["tests"]
