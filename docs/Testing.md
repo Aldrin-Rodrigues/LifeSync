@@ -1,0 +1,182 @@
+# Testing
+
+
+## §1 — Postgres schema
+
+Postgres runs via Docker Compose (`docker-compose.yml` at repo root),
+not a native install — container `lifesync-postgres-1`, db `lifesync`.
+
+```bash
+# start Postgres
+docker compose up -d
+
+# apply the migration
+docker exec -i lifesync-postgres-1 psql -U lifesync -d lifesync \
+  < server/migrations/0001_init.sql
+
+# confirm all 5 tables exist
+docker exec -i lifesync-postgres-1 psql -U lifesync -d lifesync -c "\dt"
+
+# confirm CHECK constraints reject bad data (expect an ERROR, no row inserted)
+docker exec -i lifesync-postgres-1 psql -U lifesync -d lifesync -c \
+  "INSERT INTO raw_entries (idempotency_key, entry_type, logged_at) VALUES (gen_random_uuid(), 'invalid_type', now());"
+
+# confirm streaks seeded correctly (expect exactly 2 rows: food, workout, both current_streak = 0)
+docker exec -i lifesync-postgres-1 psql -U lifesync -d lifesync -c \
+  "SELECT streak_type, current_streak FROM streaks;"
+```
+
+Verified 2026-08-17: all 5 tables created, invalid `entry_type` correctly
+rejected by the CHECK constraint, `streaks` seeded with `food`/`workout`
+rows at `current_streak = 0`.
+
+## §2 — FastAPI skeleton + auth
+
+Python 3.12 venv at `.venv`. Config comes from `.env` (gitignored; see
+`.env.example` for the template).
+
+```bash
+# one-time setup
+/opt/homebrew/bin/python3.12 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+cp .env.example .env   # then fill in ENTRIES_TOKEN
+
+# automated tests (no live server needed)
+.venv/bin/pytest -v
+# ^ expect 4 passed: health-without-auth, 401 missing token,
+#   401 wrong token, 200 correct token
+```
+
+Live-server checks:
+
+```bash
+.venv/bin/uvicorn server.main:app --host 127.0.0.1 --port 8000
+TOKEN=$(grep ENTRIES_TOKEN .env | cut -d= -f2)
+
+curl -s -o /dev/null -w "%{http_code}\n" http://127.0.0.1:8000/health
+# ^ expect 200 (no auth required)
+
+curl -s -o /dev/null -w "%{http_code}\n" http://127.0.0.1:8000/entries
+# ^ expect 401
+
+curl -s -o /dev/null -w "%{http_code}\n" \
+  -H "Authorization: Bearer wrong" http://127.0.0.1:8000/entries
+# ^ expect 401
+
+curl -s -o /dev/null -w "%{http_code}\n" \
+  -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8000/entries
+# ^ expect 200
+```
+
+Bind-restriction check (the architecture requires the server not be
+reachable outside the Tailscale interface):
+
+```bash
+# confirm it listens on loopback only, not 0.0.0.0
+lsof -nP -iTCP:8000 -sTCP:LISTEN
+
+# confirm the LAN IP refuses the connection
+curl -s -m 3 -o /dev/null -w "%{http_code}\n" \
+  "http://$(ipconfig getifaddr en0):8000/health"
+# ^ expect 000 (connection refused)
+```
+
+## §3 — `POST /entries`
+
+Automated tests run against a dedicated `lifesync_test` database, created
+and migrated by `tests/conftest.py` in the same Docker container — the dev
+`lifesync` database is never touched.
+
+```bash
+.venv/bin/pytest -v
+# ^ expect 10 passed (4 auth + 6 entries)
+```
+
+Coverage: new entry stored as `parse_status='pending'`; repeat POST of the
+same `idempotency_key` returns the same id with `created: false` and leaves
+exactly one row; `rest` entry accepted with no `raw_text`; invalid
+`entry_type` → 422 with no row written; food entry without `raw_text` → 422;
+`rest` entry *with* `raw_text` → 422.
+
+Live checks against the dev database:
+
+```bash
+docker compose up -d
+.venv/bin/uvicorn server.main:app --host 127.0.0.1 --port 8000
+
+TOKEN=$(grep ENTRIES_TOKEN .env | cut -d= -f2)
+BODY='{"idempotency_key":"11111111-1111-1111-1111-111111111111","entry_type":"food","raw_text":"2 eggs and toast","logged_at":"2026-08-17T08:00:00Z"}'
+
+curl -s -w "\nHTTP %{http_code}\n" -X POST http://127.0.0.1:8000/entries \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d "$BODY"
+# ^ expect HTTP 201, {"id":N,"created":true}
+
+curl -s -w "\nHTTP %{http_code}\n" -X POST http://127.0.0.1:8000/entries \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d "$BODY"
+# ^ expect HTTP 200, {"id":N,"created":false} — same id, no duplicate
+
+docker exec -i lifesync-postgres-1 psql -U lifesync -d lifesync -c \
+  "SELECT id, entry_type, raw_text, parse_status FROM raw_entries;"
+# ^ expect exactly 1 row, parse_status = 'pending'
+```
+
+If a POST unexpectedly returns 405, check for a stale uvicorn holding the
+port (`lsof -nP -iTCP:8000 -sTCP:LISTEN`) — an old process serves old
+routes, and the new one silently fails to bind.
+
+Verified 2026-08-17: 10/10 pytest cases pass; live POST returned 201 then
+200 with a matching id and a single `pending` row; invalid `entry_type`
+422; missing token 401.
+
+## §4 — Debug read endpoints
+
+```bash
+.venv/bin/pytest -v
+# ^ expect 15 passed (4 auth + 5 debug + 6 entries)
+```
+
+Coverage: all four `/debug/*` routes 401 without a token; each returns the
+correct JSON shape and values for seeded `raw_entries`/`meals`/`workouts`
+rows; `/debug/streaks` returns the two seeded rows (`food`, `workout`) at
+`current_streak = 0`.
+
+Live check:
+
+```bash
+docker compose up -d
+.venv/bin/uvicorn server.main:app --host 127.0.0.1 --port 8000
+TOKEN=$(grep ENTRIES_TOKEN .env | cut -d= -f2)
+
+curl -s http://127.0.0.1:8000/debug/raw_entries -H "Authorization: Bearer $TOKEN"
+curl -s http://127.0.0.1:8000/debug/streaks -H "Authorization: Bearer $TOKEN"
+curl -s -o /dev/null -w "HTTP %{http_code}\n" http://127.0.0.1:8000/debug/meals
+# ^ last one: no token, expect 401
+```
+
+Verified 2026-08-17: 15/15 pytest cases pass; live GETs returned correct
+JSON for a posted entry and the seeded streaks; `/debug/meals` without a
+token returned 401.
+
+**Note:** while building this task, `server/api/entries.py` was found
+edited on disk with a params-dict/placeholder mismatch (`SELECT_EXISTING`
+expects `%(key)s` but was being passed a dict keyed `idempotency_key`),
+which broke `test_reposting_same_key_does_not_duplicate`. Fixed by
+restoring the `{"key": entry.idempotency_key}` params dict.
+
+## §5 — Ollama extraction module
+
+## §6 — Pipeline wiring (extraction on ingest)
+
+## §7 — `daily_summary` recompute
+
+## §8 — Streak recompute logic
+
+## §9 — Process resilience
+
+## §10 — Sheets export
+
+## §11 — Android: Room + local logging
+
+## §12 — Android: token storage + WorkManager sync
+
+## §13 — Android: streaks, widget, reminders, rest-day log
