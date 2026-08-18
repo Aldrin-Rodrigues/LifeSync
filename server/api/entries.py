@@ -3,6 +3,7 @@ from psycopg import Connection
 
 from server.auth import require_token
 from server.db import get_conn
+from server.pipeline import process_entry
 from server.schemas.entries import EntryCreate, EntryCreateResponse
 
 router = APIRouter(dependencies=[Depends(require_token)])
@@ -34,6 +35,9 @@ def create_entry(
         row = cur.fetchone()
 
         if row is not None:
+            process_entry(
+                conn, row["id"], entry.entry_type, entry.raw_text, entry.logged_at
+            )
             response.status_code = status.HTTP_201_CREATED
             return EntryCreateResponse(id=row["id"], created=True)
 

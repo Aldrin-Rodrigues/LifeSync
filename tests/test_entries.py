@@ -6,7 +6,19 @@ FOOD_ENTRY = {
 }
 
 
-def test_new_entry_is_stored_as_pending(client, auth, db):
+def test_new_entry_is_stored_and_parsed(client, auth, db, monkeypatch):
+    # Extraction (Task 6) now runs synchronously in the same request, so by
+    # response time parse_status has already moved past 'pending'. Stub the
+    # extractor so this test stays about entry storage, not Ollama behavior.
+    from parsing.schema import ExtractedMeal
+
+    monkeypatch.setattr(
+        "parsing.extract.extract",
+        lambda raw_text, entry_type: ExtractedMeal(
+            description="stub", calories=1, protein_g=1, carbs_g=1, fat_g=1
+        ),
+    )
+
     response = client.post("/entries", json=FOOD_ENTRY, headers=auth)
 
     assert response.status_code == 201
@@ -20,7 +32,7 @@ def test_new_entry_is_stored_as_pending(client, auth, db):
     assert row == (
         "food",
         "2 eggs and toast",
-        "pending",
+        "parsed",
         None,
     )
 

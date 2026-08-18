@@ -197,6 +197,48 @@ sensible.
 
 ## §6 — Pipeline wiring (extraction on ingest)
 
+Extraction now runs synchronously inside `POST /entries`, right after
+insert — no background worker.
+
+```bash
+.venv/bin/pytest -v
+# ^ expect 20 passed (includes 3 new tests/test_pipeline.py cases)
+```
+
+Coverage: a real food entry (real Ollama) ends up `parse_status='parsed'`
+with a populated `meals` row; an injected failing extractor
+(`monkeypatch`) ends up `parse_status='failed'` with `parse_error` set and
+no `meals` row — this is the deterministic way to hit the failure path,
+since real Ollama doesn't reliably fail on bad input (see §5's note); a
+`rest` entry ends up `parsed` immediately with the extractor never
+called.
+
+Live check:
+
+```bash
+docker compose up -d
+.venv/bin/uvicorn server.main:app --host 127.0.0.1 --port 8000
+TOKEN=$(grep ENTRIES_TOKEN .env | cut -d= -f2)
+
+curl -s -X POST http://127.0.0.1:8000/entries \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"idempotency_key":"55555555-5555-5555-5555-555555555555","entry_type":"food","raw_text":"grilled chicken breast with rice","logged_at":"2026-08-17T12:00:00Z"}'
+
+docker exec -i lifesync-postgres-1 psql -U lifesync -d lifesync -c \
+  "SELECT entry_type, parse_status FROM raw_entries WHERE idempotency_key = '55555555-5555-5555-5555-555555555555';"
+docker exec -i lifesync-postgres-1 psql -U lifesync -d lifesync -c "SELECT * FROM meals;"
+```
+
+Verified 2026-08-18: 20/20 pytest cases pass; live POST produced
+`parse_status='parsed'` and a populated `meals` row with plausible
+calorie/macro values.
+
+**Note:** `tests/test_entries.py::test_new_entry_is_stored_as_pending`
+(Task 3) was renamed to `test_new_entry_is_stored_and_parsed` and updated
+to stub the extractor — extraction now runs in the same request, so
+`parse_status` is never `'pending'` by the time the response returns; the
+old assertion was testing behavior that no longer exists.
+
 ## §7 — `daily_summary` recompute
 
 ## §8 — Streak recompute logic
