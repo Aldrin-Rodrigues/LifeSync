@@ -5,6 +5,7 @@ from psycopg import Connection
 import parsing.extract as extraction
 from parsing.errors import ExtractionError
 from parsing.schema import ExtractedMeal, ExtractedWorkout
+from server.streaks import recompute_streaks
 from server.summary import recompute_daily_summary
 
 INSERT_MEAL = """
@@ -64,3 +65,4 @@ def process_entry(
     # workout_streak_day reflect an entry being *logged*, not successfully
     # parsed (see server/summary.py).
     recompute_daily_summary(conn, logged_at.date())
+    recompute_streaks(conn, logged_at.date(), entry_type)

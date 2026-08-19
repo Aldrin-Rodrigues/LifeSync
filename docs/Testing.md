@@ -281,6 +281,52 @@ produced exactly one `daily_summary` row combining both entries
 
 ## §8 — Streak recompute logic
 
+Runs synchronously right after Task 7's `daily_summary` recompute, inside
+the same `POST /entries` request. Two independent counters (`streaks`
+rows `food`/`workout`); no grace period for food, a 2-day grace period
+for workout (a workout log OR an explicit rest-day log resets the gap
+without breaking the streak; the 3rd consecutive gap day breaks it). A
+rest-day log keeps the workout streak alive but does not increment it
+(architecture.md §3 schema comment).
+
+```bash
+.venv/bin/pytest tests/test_streaks.py -v
+# ^ expect 2 passed
+```
+
+Coverage: food streak increments on consecutive days and resets to 1 on
+any gap; workout streak increments on a workout log, is held (not
+incremented) by an explicit rest-day log, tolerates 1 and then 2 gap
+days in a row, and breaks back to 1 (with `longest_streak` preserved) on
+the 3rd consecutive gap day.
+
+Live check:
+
+```bash
+docker compose up -d
+.venv/bin/uvicorn server.main:app --host 127.0.0.1 --port 8000
+TOKEN=$(grep ENTRIES_TOKEN .env | cut -d= -f2)
+
+# workout on 01-01, rest on 01-02, workout on 01-04 (1 gap day, tolerated)
+curl -s -X POST http://127.0.0.1:8000/entries -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"idempotency_key":"aaaaaaaa-0000-0000-0000-000000000001","entry_type":"workout","raw_text":"3x10 squats at 60kg","logged_at":"2026-01-01T08:00:00Z"}'
+curl -s -X POST http://127.0.0.1:8000/entries -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"idempotency_key":"aaaaaaaa-0000-0000-0000-000000000002","entry_type":"rest","logged_at":"2026-01-02T08:00:00Z"}'
+curl -s -X POST http://127.0.0.1:8000/entries -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"idempotency_key":"aaaaaaaa-0000-0000-0000-000000000003","entry_type":"workout","raw_text":"3x10 squats at 65kg","logged_at":"2026-01-04T08:00:00Z"}'
+
+docker exec -i lifesync-postgres-1 psql -U lifesync -d lifesync -c \
+  "SELECT streak_type, current_streak, longest_streak, last_logged_date FROM streaks;"
+# ^ expect workout current_streak=2, longest_streak=2, last_logged_date=2026-01-04
+```
+
+Verified 2026-08-19: 2/2 pytest cases (25/25 full suite) pass; live check
+matched expected transitions — workout streak reached `current_streak=2`
+after the 1-gap-day sequence above, then a workout on `2026-01-08`
+(3 consecutive gap days: 01-05, 01-06, 01-07) correctly broke it back to
+`current_streak=1` with `longest_streak=2` preserved, and a food entry
+the same day started `food` at `current_streak=1`.
+
 ## §9 — Process resilience
 
 ## §10 — Sheets export
