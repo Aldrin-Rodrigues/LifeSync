@@ -331,6 +331,53 @@ the same day started `food` at `current_streak=1`.
 
 ## §10 — Sheets export
 
+`reporting/` pushes the full `daily_summary` and `streaks` tables to a
+Google Sheet (full overwrite per tab, no incremental state) via a
+service-account credential. Runs on an APScheduler `CronTrigger` started
+from the app lifespan (`server/main.py`) only when `GOOGLE_SHEET_ID` is
+set — left empty, the scheduler is skipped entirely (e.g. in tests, which
+never touch Google).
+
+```bash
+.venv/bin/pytest tests/test_reporting.py -v
+# ^ expect 3 passed
+```
+
+Coverage: `rows_to_values` formats `NULL`→`""` and booleans→`"TRUE"`/
+`"FALSE"` for Sheets; `_write_worksheet` creates the tab on
+`WorksheetNotFound` then always calls `clear()` + `update()`; `run_export`
+against a real (test-DB-backed) `daily_summary`/`streaks` state pushes
+both tabs with a mocked `gspread` client, asserting on tab names, header
+rows, and row content.
+
+Manual credential setup (one-time, done 2026-08-19): GCP project
+`lifesync`, Sheets + Drive APIs enabled, service account
+`lifesync-sheets@lifesync-506009.iam.gserviceaccount.com`, key downloaded
+to `credentials.json` (gitignored), target Sheet shared with that email
+as Editor. `.env` holds `GOOGLE_CREDENTIALS_FILE`, `GOOGLE_SHEET_ID`,
+`SHEETS_EXPORT_HOUR`/`MINUTE` (default 23:50 nightly).
+
+Live check:
+
+```bash
+docker compose up -d
+.venv/bin/python -m reporting.cli
+# ^ prints the sheet URL on success; open it and confirm "Daily Summary"
+#   and "Streaks" tabs match the current DB state
+
+# confirm the scheduled job is live without waiting for 23:50:
+launchctl kickstart -k gui/$(id -u)/com.lifesync.server
+tail -f ~/Library/Logs/lifesync-server.log
+# ^ expect clean startup, no scheduler errors (job only fires at the
+#   configured cron time; a failed export logs "Sheets export failed"
+#   with a traceback rather than crashing the server)
+```
+
+Verified 2026-08-19: 3/3 pytest cases pass (28/28 full suite); manual
+`python -m reporting.cli` run populated both tabs on the real Sheet with
+correct data; launchd restart after wiring the scheduler into the
+lifespan showed clean startup logs with no errors.
+
 ## §11 — Android: Room + local logging
 
 ## §12 — Android: token storage + WorkManager sync

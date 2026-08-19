@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 
 from server.api import debug, entries, health
+from server.config import get_settings
 from server.db import create_pool
 
 
@@ -12,9 +13,19 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     pool = create_pool()
     pool.open(wait=True)
     app.state.pool = pool
+
+    scheduler = None
+    if get_settings().google_sheet_id:
+        from reporting.scheduler import create_scheduler
+
+        scheduler = create_scheduler()
+        scheduler.start()
+
     try:
         yield
     finally:
+        if scheduler is not None:
+            scheduler.shutdown()
         pool.close()
 
 

@@ -23,6 +23,13 @@ class Settings(BaseSettings):
     host: str = "127.0.0.1"
     port: int = 8000
 
+    # Sheets export (Task 10). Empty sheet id means the feature is unwired
+    # (e.g. in tests) and the export scheduler is skipped at startup.
+    google_credentials_file: str = "credentials.json"
+    google_sheet_id: str = ""
+    sheets_export_hour: int = 23
+    sheets_export_minute: int = 50
+
 
 @lru_cache
 def get_settings() -> Settings:
