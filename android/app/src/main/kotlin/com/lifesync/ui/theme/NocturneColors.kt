@@ -1,0 +1,24 @@
+package com.lifesync.ui.theme
+
+import androidx.compose.ui.graphics.Color
+
+/** Ported 1:1 from the Nocturne design system's `nocturne-styles.css` custom properties. */
+object NocturneColors {
+    val Background = Color(0xFF161826)
+    val Surface = Color(0xFF232532)
+    val Text = Color(0xFFE9E9ED)
+    val Divider = Color(0x29E9E9ED)
+
+    val Accent = Color(0xFF9184D9)
+    val Accent200 = Color(0xFFE7E5FE)
+    val Accent300 = Color(0xFFD2CEFD)
+    val Accent400 = Color(0xFFB5ABFC)
+    val Accent500 = Color(0xFF968AE0)
+    val Accent900 = Color(0xFF2B2741)
+
+    val Neutral300 = Color(0xFFCFD3E5)
+    val Neutral400 = Color(0xFFB2B6CA)
+    val Neutral500 = Color(0xFF9397AB)
+    val Neutral600 = Color(0xFF75798C)
+    val Neutral800 = Color(0xFF3F424D)
+}

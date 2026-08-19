@@ -1,0 +1,163 @@
+package com.lifesync.ui
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.lifecycleScope
+import com.lifesync.data.EntryType
+import com.lifesync.data.LifeSyncDatabase
+import com.lifesync.data.MealType
+import com.lifesync.data.RawEntry
+import com.lifesync.data.StreakCalculator
+import com.lifesync.ui.components.Toast
+import com.lifesync.ui.theme.NocturneColors
+import com.lifesync.ui.theme.NocturneTheme
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.util.UUID
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+private sealed class Screen {
+    data object Home : Screen()
+    data class Log(val type: EntryType) : Screen()
+    data object Rest : Screen()
+}
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        val db = LifeSyncDatabase.getInstance(applicationContext)
+        val zone = ZoneId.systemDefault()
+
+        setContent {
+            var screen by remember { mutableStateOf<Screen>(Screen.Home) }
+            var refreshKey by remember { mutableIntStateOf(0) }
+            var entries by remember { mutableStateOf<List<RawEntry>>(emptyList()) }
+            var toastMessage by remember { mutableStateOf<String?>(null) }
+
+            LaunchedEffect(refreshKey) {
+                entries = db.rawEntryDao().getAll()
+            }
+
+            LaunchedEffect(toastMessage) {
+                if (toastMessage != null) {
+                    delay(2200)
+                    toastMessage = null
+                }
+            }
+
+            fun log(
+                entryType: EntryType,
+                rawText: String?,
+                loggedAt: Instant,
+                confirmationMessage: String,
+                mealType: MealType? = null,
+            ) {
+                lifecycleScope.launch {
+                    db.rawEntryDao().insert(
+                        RawEntry(
+                            idempotencyKey = UUID.randomUUID().toString(),
+                            entryType = entryType,
+                            rawText = rawText,
+                            loggedAt = loggedAt,
+                            mealType = mealType,
+                        ),
+                    )
+                    refreshKey++
+                    screen = Screen.Home
+                    toastMessage = confirmationMessage
+                }
+            }
+
+            NocturneTheme {
+                Surface(modifier = Modifier.fillMaxSize(), color = NocturneColors.Background) {
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        when (val current = screen) {
+                            is Screen.Home -> {
+                                val today = LocalDate.now(zone)
+                                val todaysEntries = entries
+                                    .filter { it.loggedAt.atZone(zone).toLocalDate() == today }
+                                    .sortedBy { it.loggedAt }
+                                    .map { HomeEntry(it.id, it.entryType, it.rawText, it.loggedAt, it.synced, it.mealType) }
+
+                                HomeScreen(
+                                    todaysEntries = todaysEntries,
+                                    foodStreak = StreakCalculator.foodStreak(entries, zone),
+                                    workoutStreak = StreakCalculator.workoutStreak(entries, zone),
+                                    workoutGraceUsed = StreakCalculator.workoutGraceUsed(entries, today),
+                                    onOpenFood = { screen = Screen.Log(EntryType.FOOD) },
+                                    onOpenWorkout = { screen = Screen.Log(EntryType.WORKOUT) },
+                                    onOpenRest = { screen = Screen.Rest },
+                                    zone = zone,
+                                )
+                            }
+
+                            is Screen.Log -> {
+                                val recentFood = recentTexts(entries, EntryType.FOOD)
+                                val recentWorkout = recentTexts(entries, EntryType.WORKOUT)
+
+                                LogEntryScreen(
+                                    initialType = current.type,
+                                    recentFood = recentFood,
+                                    recentWorkout = recentWorkout,
+                                    onBack = { screen = Screen.Home },
+                                    onLog = { entryType, text, time, mealType ->
+                                        log(
+                                            entryType,
+                                            text,
+                                            time.atDate(today(zone)).atZone(zone).toInstant(),
+                                            "Logged — streak continues",
+                                            mealType,
+                                        )
+                                    },
+                                )
+                            }
+
+                            is Screen.Rest -> {
+                                RestDayScreen(
+                                    onCancel = { screen = Screen.Home },
+                                    onConfirm = { log(EntryType.REST, null, Instant.now(), "Rest day logged") },
+                                )
+                            }
+                        }
+
+                        Toast(
+                            message = toastMessage,
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .padding(top = 12.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun today(zone: ZoneId): LocalDate = LocalDate.now(zone)
+
+private fun recentTexts(entries: List<RawEntry>, type: EntryType, limit: Int = 4): List<String> =
+    entries
+        .asSequence()
+        .filter { it.entryType == type && !it.rawText.isNullOrBlank() }
+        .sortedByDescending { it.loggedAt }
+        .map { it.rawText!! }
+        .distinct()
+        .take(limit)
+        .toList()

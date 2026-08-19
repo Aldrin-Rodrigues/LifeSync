@@ -46,3 +46,7 @@ docs/implementation.md
 CLAUDE.md
 docs/To_Dos.md
 .DS_Store
+
+# Gradle wrapper jar is required for ./gradlew to work standalone — the
+# blanket *.jar rule above would otherwise exclude it.
+!android/gradle/wrapper/gradle-wrapper.jar

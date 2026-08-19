@@ -1,0 +1,10 @@
+# Machine-specific SDK path, never shared
+local.properties
+
+*.iml
+.gradle/
+.idea/
+build/
+captures/
+.externalNativeBuild/
+.cxx/

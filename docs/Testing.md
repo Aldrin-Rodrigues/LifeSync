@@ -393,6 +393,101 @@ for `2026-08-18` while leaving the `2026-08-19` row untouched.
 
 ## §11 — Android: Room + local logging
 
+`android/app` is a Kotlin/Compose app (package `com.lifesync`, minSdk 26,
+compileSdk/targetSdk 34). `data/RawEntry.kt` mirrors the server's
+`raw_entries` table (plus a `synced` flag Task 12's sync worker will use)
+via a Room `@Entity` with a unique index on `idempotencyKey`; `EntryType`
+is a 3-value enum wire-mapped to `"food"/"workout"/"rest"`. `ui/MainActivity.kt`
++ `ui/LogEntryScreen.kt` give a minimal Compose screen (segmented
+type picker, optional text field, Log button) that writes straight to
+Room on tap — no network involved.
+
+```bash
+cd android
+./gradlew connectedDebugAndroidTest
+# ^ expect 3 passed (tests/data/RawEntryDaoTest.kt, run on a real emulator)
+```
+
+Coverage: insert then read round-trips every field including `synced`
+defaulting to `false`; inserting a duplicate `idempotencyKey` throws
+`SQLiteConstraintException` (the unique index holds) and leaves the table
+at 1 row; `getUnsynced()` returns only rows with `synced = 0`.
+
+Live check:
+
+```bash
+~/Library/Android/sdk/emulator/emulator -avd Pixel_3a_API_VanillaIceCream &
+./gradlew installDebug
+adb shell am start -n com.lifesync/.ui.MainActivity
+# log an entry in the UI, then inspect the on-device DB directly:
+adb exec-out run-as com.lifesync cat /data/data/com.lifesync/databases/lifesync.db > /tmp/lifesync.db
+adb exec-out run-as com.lifesync cat /data/data/com.lifesync/databases/lifesync.db-wal > /tmp/lifesync.db-wal
+sqlite3 /tmp/lifesync.db "SELECT * FROM raw_entries;"
+```
+
+Verified 2026-08-19: 3/3 instrumented tests pass on a real
+`Pixel_3a_API_VanillaIceCream` AVD (not just compiled — actually executed
+on-device). Manual check: logged two food entries through the UI; both
+rows confirmed present in the pulled SQLite file with correct
+`entryType`/`rawText`/`loggedAt`/`synced=0`, writes return instantly with
+no network involved.
+
+**Note:** the app initially showed no confirmation after tapping Log — a
+`Toast` was firing but landed unreliably (logcat showed "Toast already
+killed" the moment it was dismissed, easy to miss). Replaced with a
+Material3 `Scaffold` + `SnackbarHost` showing "Logged" after a successful
+insert, which is what's in the code now.
+
+**Note:** `testInstrumentationRunner` had to be explicitly set to
+`androidx.test.runner.AndroidJUnitRunner` in `app/build.gradle.kts` — left
+unset, AGP defaults to the legacy `android.test.InstrumentationTestRunner`,
+which can't run a JUnit4 test class and hangs the instrumentation process
+on startup (observed as an ANR + "Process crashed" with zero tests run).
+
 ## §12 — Android: token storage + WorkManager sync
 
 ## §13 — Android: streaks, widget, reminders, rest-day log
+
+This pass covers the streaks + rest-day log + Home/Log UI slice (built from
+the "Second Brain" Nocturne design import) — the Glance widget and
+AlarmManager reminders remain future work.
+
+`data/StreakCalculator.kt` is a phone-side Kotlin port of
+`server/streaks.py`'s `_apply` logic — per the "two independent loops"
+invariant, streaks must be computable from on-device `raw_entries` alone,
+never gated on the laptop being reachable. It's a full-history recompute
+(fold over entries deduped/grouped by calendar day) rather than the
+server's incremental single-event update, which is what a phone naturally
+does on every screen load. `ui/MainActivity.kt` now hosts three screens
+(`ui/HomeScreen.kt`, `ui/LogEntryScreen.kt`, `ui/RestDayScreen.kt`) behind a
+local `Screen` sealed-state switch — no navigation library — themed via
+`ui/theme/NocturneTheme.kt` (colors ported from the design's
+`nocturne-styles.css`).
+
+```bash
+cd android
+./gradlew test
+# ^ expect StreakCalculatorTest: 3 passed
+```
+
+Coverage: `StreakCalculatorTest` mirrors `tests/test_streaks.py`'s exact
+scenarios — food streak increments on consecutive days and breaks on any
+gap; workout streak holds through a rest-day log without incrementing,
+tolerates 1 and then 2 gap days, and breaks back to 1 (preserving
+`longest`) on the 3rd consecutive gap day; `workoutGraceUsed` tracks
+consecutive gap days since the last workout/rest log, capped at the 2-day
+allowance.
+
+```bash
+./gradlew assembleDebug assembleDebugAndroidTest
+# ^ both should succeed; confirms the new screens/theme compile and link
+#   cleanly and the existing RawEntryDaoTest instrumentation still builds
+```
+
+Verified 2026-08-19: `./gradlew test` — 3/3 `StreakCalculatorTest` cases
+pass. `./gradlew assembleDebug` and `assembleDebugAndroidTest` both succeed.
+**Not verified this pass:** no emulator/`adb` was available in this
+environment, so the §11-style live on-device check (installing the APK,
+logging food/workout/rest entries, and eyeballing the Home screen's streak
+numbers, grace badge, and today's list) was not run — do that before
+treating this as fully done.
