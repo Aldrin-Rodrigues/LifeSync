@@ -38,6 +38,10 @@ __pycache__/
 # Google service-account key (Task 10)
 credentials.json
 service-account*.json
+
+# launchd unit — hardcoded to this machine's absolute paths/username;
+# see ops/com.lifesync.server.plist.example for the template
+ops/com.lifesync.server.plist
 docs/implementation.md
 CLAUDE.md
 docs/To_Dos.md

@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.lifesync.server</string>
+
+    <key>ProgramArguments</key>
+    <array>
+        <string>/path/to/LifeSync/ops/run_server.sh</string>
+    </array>
+
+    <key>WorkingDirectory</key>
+    <string>/path/to/LifeSync</string>
+
+    <!-- start on login, restart automatically if the process dies -->
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <true/>
+
+    <!-- back off between restarts instead of spinning if it crash-loops -->
+    <key>ThrottleInterval</key>
+    <integer>10</integer>
+
+    <key>StandardOutPath</key>
+    <string>/path/to/home/Library/Logs/lifesync-server.log</string>
+    <key>StandardErrorPath</key>
+    <string>/path/to/home/Library/Logs/lifesync-server.log</string>
+</dict>
+</plist>
