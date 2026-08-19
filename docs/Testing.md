@@ -331,24 +331,33 @@ the same day started `food` at `current_streak=1`.
 
 ## §10 — Sheets export
 
-`reporting/` pushes the full `daily_summary` and `streaks` tables to a
-Google Sheet (full overwrite per tab, no incremental state) via a
+`reporting/` pushes `daily_summary` and `streaks` to a Google Sheet via a
 service-account credential. Runs on an APScheduler `CronTrigger` started
 from the app lifespan (`server/main.py`) only when `GOOGLE_SHEET_ID` is
 set — left empty, the scheduler is skipped entirely (e.g. in tests, which
 never touch Google).
 
+Daily Summary is synced incrementally (upsert by date: new dates are
+appended, only a date whose row content actually changed is rewritten in
+place) rather than clearing and resending the whole tab on every export —
+keeps write volume flat as the table accumulates years of history.
+Streaks stays a full clear + rewrite since it's always exactly 2 rows, so
+there's no growth concern to design around.
+
 ```bash
 .venv/bin/pytest tests/test_reporting.py -v
-# ^ expect 3 passed
+# ^ expect 5 passed
 ```
 
 Coverage: `rows_to_values` formats `NULL`→`""` and booleans→`"TRUE"`/
-`"FALSE"` for Sheets; `_write_worksheet` creates the tab on
-`WorksheetNotFound` then always calls `clear()` + `update()`; `run_export`
-against a real (test-DB-backed) `daily_summary`/`streaks` state pushes
-both tabs with a mocked `gspread` client, asserting on tab names, header
-rows, and row content.
+`"FALSE"` for Sheets; `_write_worksheet` (Streaks) creates the tab on
+`WorksheetNotFound` then always calls `clear()` + `update()`;
+`_sync_daily_summary` appends every row to a brand-new tab, and against
+an existing tab appends only genuinely new dates while updating (via
+`batch_update` on that row's exact range) only a date whose values
+differ from what's already there, leaving unchanged rows alone;
+`run_export` (mocking both sync functions) confirms it fetches from the
+DB and dispatches each table to the right one.
 
 Manual credential setup (one-time, done 2026-08-19): GCP project
 `lifesync`, Sheets + Drive APIs enabled, service account
@@ -373,10 +382,14 @@ tail -f ~/Library/Logs/lifesync-server.log
 #   with a traceback rather than crashing the server)
 ```
 
-Verified 2026-08-19: 3/3 pytest cases pass (28/28 full suite); manual
-`python -m reporting.cli` run populated both tabs on the real Sheet with
-correct data; launchd restart after wiring the scheduler into the
-lifespan showed clean startup logs with no errors.
+Verified 2026-08-19: 5/5 pytest cases pass (30/30 full suite); launchd
+restart after wiring the scheduler into the lifespan showed clean
+startup logs with no errors. Live incremental behavior confirmed against
+the real Sheet: a `POST /entries` for `2026-08-19` (food) then an export
+populated both tabs from empty; a second export with no new data made
+no changes to the existing row; a `POST /entries` for a different date
+(`2026-08-18`, workout) followed by a third export appended a new row
+for `2026-08-18` while leaving the `2026-08-19` row untouched.
 
 ## §11 — Android: Room + local logging
 
