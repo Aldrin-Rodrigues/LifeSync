@@ -7,6 +7,7 @@ from psycopg.rows import dict_row
 from reporting.sheets import (
     DAILY_SUMMARY_HEADER,
     STREAKS_HEADER,
+    _sync_daily_summary,
     _write_worksheet,
     rows_to_values,
     run_export,
@@ -41,7 +42,88 @@ def test_write_worksheet_creates_missing_tab_then_overwrites():
     worksheet.update.assert_called_once_with(values)
 
 
-def test_run_export_pushes_daily_summary_and_streaks(client, auth):
+def test_sync_daily_summary_appends_all_rows_to_a_new_tab():
+    spreadsheet = MagicMock()
+    spreadsheet.worksheet.side_effect = gspread.WorksheetNotFound()
+    worksheet = spreadsheet.add_worksheet.return_value
+    worksheet.get_all_values.return_value = [DAILY_SUMMARY_HEADER]
+
+    rows = [
+        {
+            "date": "2026-08-17",
+            "total_calories": 300,
+            "total_protein_g": 10,
+            "workout_count": 1,
+            "rest_day": False,
+            "food_streak_day": True,
+            "workout_streak_day": True,
+        }
+    ]
+    _sync_daily_summary(spreadsheet, rows)
+
+    spreadsheet.add_worksheet.assert_called_once_with("Daily Summary", rows=1, cols=7)
+    worksheet.append_row.assert_called_once_with(DAILY_SUMMARY_HEADER)
+    worksheet.append_rows.assert_called_once_with(
+        [["2026-08-17", "300", "10", "1", "FALSE", "TRUE", "TRUE"]]
+    )
+    worksheet.batch_update.assert_not_called()
+
+
+def test_sync_daily_summary_updates_only_changed_rows_and_appends_new_dates():
+    spreadsheet = MagicMock()
+    worksheet = spreadsheet.worksheet.return_value
+    worksheet.get_all_values.return_value = [
+        DAILY_SUMMARY_HEADER,
+        ["2026-08-17", "300", "10", "1", "FALSE", "TRUE", "TRUE"],  # unchanged below
+        ["2026-08-18", "0", "0", "0", "TRUE", "FALSE", "TRUE"],  # will change
+    ]
+
+    rows = [
+        {
+            "date": "2026-08-17",
+            "total_calories": 300,
+            "total_protein_g": 10,
+            "workout_count": 1,
+            "rest_day": False,
+            "food_streak_day": True,
+            "workout_streak_day": True,
+        },
+        {
+            "date": "2026-08-18",
+            "total_calories": 450,
+            "total_protein_g": 20,
+            "workout_count": 0,
+            "rest_day": False,
+            "food_streak_day": True,
+            "workout_streak_day": True,
+        },
+        {
+            "date": "2026-08-19",
+            "total_calories": 200,
+            "total_protein_g": 5,
+            "workout_count": 0,
+            "rest_day": False,
+            "food_streak_day": True,
+            "workout_streak_day": False,
+        },
+    ]
+    _sync_daily_summary(spreadsheet, rows)
+
+    spreadsheet.add_worksheet.assert_not_called()
+    worksheet.batch_update.assert_called_once_with(
+        [
+            {
+                "range": "A3:G3",
+                "values": [["2026-08-18", "450", "20", "0", "FALSE", "TRUE", "TRUE"]],
+            }
+        ]
+    )
+    worksheet.append_rows.assert_called_once_with(
+        [["2026-08-19", "200", "5", "0", "FALSE", "TRUE", "FALSE"]]
+    )
+
+
+def test_run_export_syncs_daily_summary_and_overwrites_streaks(client, auth, monkeypatch):
     client.post(
         "/entries",
         json={
@@ -52,21 +134,31 @@ def test_run_export_pushes_daily_summary_and_streaks(client, auth):
         headers=auth,
     )
 
+    sync_calls = []
+    write_calls = []
+    monkeypatch.setattr(
+        "reporting.sheets._sync_daily_summary",
+        lambda spreadsheet, rows: sync_calls.append((spreadsheet, rows)),
+    )
+    monkeypatch.setattr(
+        "reporting.sheets._write_worksheet",
+        lambda spreadsheet, title, values: write_calls.append((spreadsheet, title, values)),
+    )
+
     fake_client = MagicMock()
     spreadsheet = fake_client.open_by_key.return_value
-    spreadsheet.worksheet.side_effect = gspread.WorksheetNotFound()
 
     with psycopg.connect(TEST_DB_URL, row_factory=dict_row) as dict_conn:
         run_export(dict_conn, fake_client, "sheet-id")
 
     fake_client.open_by_key.assert_called_once_with("sheet-id")
-    titles = [call.args[0] for call in spreadsheet.add_worksheet.call_args_list]
-    assert titles == ["Daily Summary", "Streaks"]
 
-    daily_summary_values = spreadsheet.add_worksheet.return_value.update.call_args_list[0].args[0]
-    assert daily_summary_values[0] == DAILY_SUMMARY_HEADER
-    assert daily_summary_values[1][0] == "2026-08-17"
+    assert len(sync_calls) == 1
+    assert sync_calls[0][0] is spreadsheet
+    assert sync_calls[0][1][0]["date"].isoformat() == "2026-08-17"
 
-    streaks_values = spreadsheet.add_worksheet.return_value.update.call_args_list[1].args[0]
+    assert len(write_calls) == 1
+    assert write_calls[0][1] == "Streaks"
+    streaks_values = write_calls[0][2]
     assert streaks_values[0] == STREAKS_HEADER
     assert {row[0] for row in streaks_values[1:]} == {"food", "workout"}
