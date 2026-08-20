@@ -1,9 +1,12 @@
+from datetime import datetime
 from unittest.mock import MagicMock
 
 import gspread
 import psycopg
 from psycopg.rows import dict_row
 
+import reporting.scheduler as scheduler_module
+from reporting.scheduler import has_exported_today, run_catch_up_export_if_missed
 from reporting.sheets import (
     DAILY_SUMMARY_HEADER,
     STREAKS_HEADER,
@@ -13,6 +16,18 @@ from reporting.sheets import (
     run_export,
 )
 from tests.conftest import TEST_DB_URL
+
+
+class _FrozenDateTime:
+    """Stand-in for the `datetime` module attribute used in reporting.scheduler,
+    so `datetime.now()` returns a fixed value without touching the real clock.
+    """
+
+    def __init__(self, fixed: datetime):
+        self._fixed = fixed
+
+    def now(self) -> datetime:
+        return self._fixed
 
 
 def test_rows_to_values_formats_bools_and_nulls():
@@ -162,3 +177,61 @@ def test_run_export_syncs_daily_summary_and_overwrites_streaks(client, auth, mon
     streaks_values = write_calls[0][2]
     assert streaks_values[0] == STREAKS_HEADER
     assert {row[0] for row in streaks_values[1:]} == {"food", "workout"}
+
+
+def test_has_exported_today_reflects_export_runs_table(db):
+    assert has_exported_today(db) is False
+
+    db.execute("INSERT INTO export_runs DEFAULT VALUES")
+
+    assert has_exported_today(db) is True
+
+
+def test_catch_up_skips_when_scheduled_time_not_yet_reached(monkeypatch):
+    monkeypatch.setenv("SHEETS_EXPORT_HOUR", "23")
+    monkeypatch.setenv("SHEETS_EXPORT_MINUTE", "50")
+    scheduler_module.get_settings.cache_clear()
+
+    monkeypatch.setattr(
+        scheduler_module, "datetime", _FrozenDateTime(datetime(2026, 8, 20, 23, 40))
+    )
+    ran = []
+    monkeypatch.setattr(scheduler_module, "run_export_job", lambda: ran.append(True))
+
+    run_catch_up_export_if_missed()
+
+    assert ran == []
+
+
+def test_catch_up_runs_export_when_todays_scheduled_time_was_missed(monkeypatch):
+    monkeypatch.setenv("SHEETS_EXPORT_HOUR", "23")
+    monkeypatch.setenv("SHEETS_EXPORT_MINUTE", "50")
+    scheduler_module.get_settings.cache_clear()
+
+    monkeypatch.setattr(
+        scheduler_module, "datetime", _FrozenDateTime(datetime(2026, 8, 20, 23, 55))
+    )
+    ran = []
+    monkeypatch.setattr(scheduler_module, "run_export_job", lambda: ran.append(True))
+
+    run_catch_up_export_if_missed()
+
+    assert ran == [True]
+
+
+def test_catch_up_is_a_no_op_if_already_exported_today(monkeypatch, db):
+    monkeypatch.setenv("SHEETS_EXPORT_HOUR", "23")
+    monkeypatch.setenv("SHEETS_EXPORT_MINUTE", "50")
+    scheduler_module.get_settings.cache_clear()
+
+    db.execute("INSERT INTO export_runs DEFAULT VALUES")
+
+    monkeypatch.setattr(
+        scheduler_module, "datetime", _FrozenDateTime(datetime(2026, 8, 20, 23, 55))
+    )
+    ran = []
+    monkeypatch.setattr(scheduler_module, "run_export_job", lambda: ran.append(True))
+
+    run_catch_up_export_if_missed()
+
+    assert ran == []

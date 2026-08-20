@@ -346,7 +346,7 @@ there's no growth concern to design around.
 
 ```bash
 .venv/bin/pytest tests/test_reporting.py -v
-# ^ expect 5 passed
+# ^ expect 9 passed
 ```
 
 Coverage: `rows_to_values` formats `NULL`→`""` and booleans→`"TRUE"`/
@@ -358,6 +358,30 @@ an existing tab appends only genuinely new dates while updating (via
 differ from what's already there, leaving unchanged rows alone;
 `run_export` (mocking both sync functions) confirms it fetches from the
 DB and dispatches each table to the right one.
+
+**Startup catch-up for a missed export:** `BackgroundScheduler`'s
+`CronTrigger` only fires while the server process is alive — if the
+laptop was asleep/off through the scheduled time (default 23:50), that
+occurrence is dropped, not queued, and normally the next run is a full
+day later (confirmed against the installed APScheduler 3.11.3: default
+`misfire_grace_time` is 1 second, far too short to survive a sleep/wake
+gap). `server/migrations/0002_export_runs.sql` adds an `export_runs`
+table (one row per successful export); `reporting.scheduler.run_export_job`
+inserts a row on success, and the new
+`run_catch_up_export_if_missed()` — called once at startup, before the
+regular scheduler starts — runs the export immediately if today's
+scheduled time has already passed and `export_runs` shows nothing ran
+today yet. `tests/conftest.py`'s `test_database` fixture now applies
+every `*.sql` file under `server/migrations/` in order (was hardcoded to
+just `0001_init.sql`), and `reset_tables` truncates `export_runs` too.
+
+Coverage: `test_has_exported_today_reflects_export_runs_table` confirms
+the flag flips after an insert; `test_catch_up_skips_when_scheduled_time_not_yet_reached`
+freezes "now" before 23:50 and asserts `run_export_job` is never called;
+`test_catch_up_runs_export_when_todays_scheduled_time_was_missed` freezes
+"now" after 23:50 with an empty `export_runs` and asserts it *is* called;
+`test_catch_up_is_a_no_op_if_already_exported_today` seeds `export_runs`
+first and confirms no duplicate run.
 
 Manual credential setup (one-time, done 2026-08-19): GCP project
 `lifesync`, Sheets + Drive APIs enabled, service account
@@ -390,6 +414,14 @@ populated both tabs from empty; a second export with no new data made
 no changes to the existing row; a `POST /entries` for a different date
 (`2026-08-18`, workout) followed by a third export appended a new row
 for `2026-08-18` while leaving the `2026-08-19` row untouched.
+
+Verified 2026-08-20 (catch-up addition): 9/9 pytest cases pass (34/34
+full suite). `0002_export_runs.sql` applied to the real dev DB
+(`docker exec lifesync-postgres-1 psql -U lifesync -d lifesync < server/migrations/0002_export_runs.sql`)
+and the launchd service restarted
+(`launchctl kickstart -k gui/$(id -u)/com.lifesync.server`) — clean
+startup, `/health` returns 200, no catch-up fired since it wasn't yet
+past the 23:50 scheduled time, which is the expected no-op path.
 
 ## §11 — Android: Room + local logging
 

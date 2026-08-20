@@ -18,7 +18,7 @@ TEST_DB = "lifesync_test"
 TEST_DB_URL = f"postgresql://lifesync:lifesync@localhost:5432/{TEST_DB}"
 TEST_TOKEN = "test-token-value"
 
-MIGRATION = Path(__file__).resolve().parents[1] / "server" / "migrations" / "0001_init.sql"
+MIGRATIONS_DIR = Path(__file__).resolve().parents[1] / "server" / "migrations"
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -40,7 +40,8 @@ def test_database() -> Iterator[None]:
         conn.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(TEST_DB)))
 
     with psycopg.connect(TEST_DB_URL, autocommit=True) as conn:
-        conn.execute(MIGRATION.read_text())
+        for migration in sorted(MIGRATIONS_DIR.glob("*.sql")):
+            conn.execute(migration.read_text())
 
     yield
 
@@ -60,7 +61,8 @@ def reset_tables() -> Iterator[None]:
     yield
     with psycopg.connect(TEST_DB_URL, autocommit=True) as conn:
         conn.execute(
-            "TRUNCATE meals, workouts, daily_summary, raw_entries RESTART IDENTITY CASCADE"
+            "TRUNCATE meals, workouts, daily_summary, raw_entries, export_runs"
+            " RESTART IDENTITY CASCADE"
         )
         conn.execute(
             "UPDATE streaks SET current_streak = 0, longest_streak = 0,"

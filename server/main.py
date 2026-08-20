@@ -16,8 +16,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
     scheduler = None
     if get_settings().google_sheet_id:
-        from reporting.scheduler import create_scheduler
+        from reporting.scheduler import create_scheduler, run_catch_up_export_if_missed
 
+        run_catch_up_export_if_missed()
         scheduler = create_scheduler()
         scheduler.start()
 
