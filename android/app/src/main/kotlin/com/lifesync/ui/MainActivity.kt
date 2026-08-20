@@ -8,8 +8,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -22,6 +22,8 @@ import com.lifesync.data.LifeSyncDatabase
 import com.lifesync.data.MealType
 import com.lifesync.data.RawEntry
 import com.lifesync.data.StreakCalculator
+import com.lifesync.security.CredentialStore
+import com.lifesync.sync.SyncScheduler
 import com.lifesync.ui.components.Toast
 import com.lifesync.ui.theme.NocturneColors
 import com.lifesync.ui.theme.NocturneTheme
@@ -36,6 +38,7 @@ private sealed class Screen {
     data object Home : Screen()
     data class Log(val type: EntryType) : Screen()
     data object Rest : Screen()
+    data object Settings : Screen()
 }
 
 class MainActivity : ComponentActivity() {
@@ -43,17 +46,18 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
 
         val db = LifeSyncDatabase.getInstance(applicationContext)
+        val credentials = CredentialStore(applicationContext)
         val zone = ZoneId.systemDefault()
+
+        SyncScheduler.schedulePeriodic(applicationContext)
+        if (credentials.isConfigured()) {
+            SyncScheduler.enqueueImmediate(applicationContext)
+        }
 
         setContent {
             var screen by remember { mutableStateOf<Screen>(Screen.Home) }
-            var refreshKey by remember { mutableIntStateOf(0) }
-            var entries by remember { mutableStateOf<List<RawEntry>>(emptyList()) }
+            val entries by db.rawEntryDao().observeAll().collectAsState(initial = emptyList())
             var toastMessage by remember { mutableStateOf<String?>(null) }
-
-            LaunchedEffect(refreshKey) {
-                entries = db.rawEntryDao().getAll()
-            }
 
             LaunchedEffect(toastMessage) {
                 if (toastMessage != null) {
@@ -79,9 +83,9 @@ class MainActivity : ComponentActivity() {
                             mealType = mealType,
                         ),
                     )
-                    refreshKey++
                     screen = Screen.Home
                     toastMessage = confirmationMessage
+                    SyncScheduler.enqueueImmediate(applicationContext)
                 }
             }
 
@@ -104,6 +108,7 @@ class MainActivity : ComponentActivity() {
                                     onOpenFood = { screen = Screen.Log(EntryType.FOOD) },
                                     onOpenWorkout = { screen = Screen.Log(EntryType.WORKOUT) },
                                     onOpenRest = { screen = Screen.Rest },
+                                    onOpenSettings = { screen = Screen.Settings },
                                     zone = zone,
                                 )
                             }
@@ -133,6 +138,23 @@ class MainActivity : ComponentActivity() {
                                 RestDayScreen(
                                     onCancel = { screen = Screen.Home },
                                     onConfirm = { log(EntryType.REST, null, Instant.now(), "Rest day logged") },
+                                )
+                            }
+
+                            is Screen.Settings -> {
+                                SettingsScreen(
+                                    initialServerUrl = credentials.serverUrl.orEmpty(),
+                                    initialToken = credentials.token.orEmpty(),
+                                    onBack = { screen = Screen.Home },
+                                    onSave = { serverUrl, token ->
+                                        credentials.serverUrl = serverUrl
+                                        credentials.token = token
+                                        screen = Screen.Home
+                                        toastMessage = "Settings saved"
+                                        if (credentials.isConfigured()) {
+                                            SyncScheduler.enqueueImmediate(applicationContext)
+                                        }
+                                    },
                                 )
                             }
                         }

@@ -3,6 +3,7 @@ package com.lifesync.ui
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -66,6 +67,7 @@ fun HomeScreen(
     onOpenFood: () -> Unit,
     onOpenWorkout: () -> Unit,
     onOpenRest: () -> Unit,
+    onOpenSettings: () -> Unit,
     zone: ZoneId = ZoneId.systemDefault(),
 ) {
     val dateLabel = DateTimeFormatter.ofPattern("EEE, MMM d").format(Instant.now().atZone(zone))
@@ -128,7 +130,7 @@ fun HomeScreen(
             LogButton("Log Rest Day", Icons.Filled.Bedtime, onOpenRest, Modifier.weight(1f))
         }
 
-        BottomNav()
+        BottomNav(onOpenSettings = onOpenSettings)
     }
 }
 
@@ -227,7 +229,7 @@ private fun LogButton(label: String, icon: androidx.compose.ui.graphics.vector.I
 }
 
 @Composable
-private fun BottomNav() {
+private fun BottomNav(onOpenSettings: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -235,14 +237,28 @@ private fun BottomNav() {
     ) {
         NavItem("Today", Icons.Filled.Home, selected = true, modifier = Modifier.weight(1f))
         NavItem("History", Icons.AutoMirrored.Filled.List, selected = false, modifier = Modifier.weight(1f))
-        NavItem("Settings", Icons.Filled.Settings, selected = false, modifier = Modifier.weight(1f))
+        NavItem(
+            "Settings",
+            Icons.Filled.Settings,
+            selected = false,
+            modifier = Modifier.weight(1f),
+            onClick = onOpenSettings,
+        )
     }
 }
 
 @Composable
-private fun NavItem(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, selected: Boolean, modifier: Modifier = Modifier) {
+private fun NavItem(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null,
+) {
     Column(
-        modifier = modifier.padding(vertical = 9.dp),
+        modifier = modifier
+            .let { if (onClick != null) it.clickable(onClick = onClick) else it }
+            .padding(vertical = 9.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(3.dp),
     ) {

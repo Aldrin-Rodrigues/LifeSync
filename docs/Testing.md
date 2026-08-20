@@ -446,6 +446,85 @@ on startup (observed as an ANR + "Process crashed" with zero tests run).
 
 ## §12 — Android: token storage + WorkManager sync
 
+`security/CredentialStore.kt` wraps `EncryptedSharedPreferences` (Jetpack
+Security, Keystore-backed AES256) to hold the server base URL and bearer
+token — never plain `SharedPreferences`, per CLAUDE.md. `sync/EntriesApiClient.kt`
+POSTs a `RawEntry` to `/entries` with an OkHttp client, serializing it to
+match `server/schemas/entries.py`'s `EntryCreate` exactly
+(`idempotency_key`/`entry_type`/`raw_text`/`logged_at`). `sync/SyncWorker.kt`
+is a `CoroutineWorker` that reads `RawEntryDao.getUnsynced()`, POSTs each,
+and calls the new `RawEntryDao.markSynced(id)` on a 2xx response; any
+network failure or non-2xx response leaves the row unsynced and the worker
+returns `Result.retry()`. `sync/SyncScheduler.kt` enqueues it — once
+immediately (unique work, replacing any pending run) after every log and
+after Settings is saved, plus a `NetworkType.CONNECTED`-constrained
+15-minute periodic job as a fallback net — so WorkManager itself handles
+"laptop/network unreachable" by holding the work until connectivity
+returns, no polling needed. `ui/SettingsScreen.kt` (wired into the
+previously-inert bottom-nav "Settings" tab) is the only way to enter the
+server URL/token — there's no seeded config.
+
+```bash
+cd android
+./gradlew connectedDebugAndroidTest
+# ^ expect 2 new passes in tests/sync/SyncWorkerTest.kt, alongside the
+#   existing RawEntryDaoTest/StreakCalculatorTest suites, run on a real
+#   emulator
+```
+
+Coverage: `syncsUnsyncedEntryAndMarksItSynced` runs the worker against a
+`MockWebServer` returning 201, asserts `Result.success()`, the row is
+marked synced, the `Authorization: Bearer <token>` header is present, and
+the posted JSON body matches the server's wire schema field-for-field.
+`retriesWhenServerUnreachable` shuts the mock server down before running
+the worker (simulating the laptop being off/asleep) and asserts
+`Result.retry()` with the row still unsynced — the worker must not crash.
+
+```bash
+./gradlew compileDebugKotlin compileDebugUnitTestKotlin compileDebugAndroidTestKotlin assembleDebug assembleDebugAndroidTest
+# ^ all succeed — confirms the new security/sync/ui code compiles and links
+```
+
+**Cleartext note:** the real sync server (`server/main.py`) runs plain
+`uvicorn` with no TLS — transport encryption comes from the
+WireGuard/Tailscale tunnel, not the app layer. Android blocks cleartext
+HTTP by default for `targetSdk` 28+, which would break every real sync, so
+`res/xml/network_security_config.xml` (`cleartextTrafficPermitted="true"`,
+referenced from `AndroidManifest.xml`) explicitly allows it. Discovered
+because `SyncWorkerTest` initially failed against a plain-HTTP
+`MockWebServer` with `Result.retry()` instead of `Result.success()` —
+same root cause as a real sync would hit.
+
+Verified 2026-08-20 on a real `Pixel_3a_API_VanillaIceCream` AVD:
+
+- `connectedDebugAndroidTest`: 5/5 passed (3 existing + 2 new
+  `SyncWorkerTest` cases), 0 failures.
+- Live check against the actual launchd-managed FastAPI server
+  (`com.lifesync.server`, listening on `127.0.0.1:8000`, reached from the
+  emulator via `10.0.2.2:8000`): entered the server URL + `ENTRIES_TOKEN`
+  in the new Settings screen, logged several food/workout entries through
+  the real UI. All landed in Postgres via `GET /debug/raw_entries` with
+  distinct `idempotency_key`s, `parse_status = 'parsed'`, no duplicates.
+- Offline path: stopped the server (`launchctl stop com.lifesync.server`)
+  and logged an entry while it was down. `KeepAlive` in the launchd unit
+  restarted it within ~10s, and the entry synced shortly after with no
+  crash and no duplicate row — the sustained-outage case (server down
+  indefinitely) is covered deterministically by
+  `retriesWhenServerUnreachable` instead, since launchd's fast auto-restart
+  makes it impractical to hold the real server down for a live retry
+  observation.
+
+**Bug found and fixed during the live check:** `HomeScreen`'s entry list
+was populated once via a plain `RawEntryDao.getAll()` call keyed off a
+manual `refreshKey` bumped only at log time — so when `SyncWorker` (running
+on a background WorkManager thread, well after the log-time refresh)
+called `markSynced()`, the UI never re-read the table and the synced-status
+dot stayed stale until app restart. Fixed by adding
+`RawEntryDao.observeAll(): Flow<List<RawEntry>>` and switching
+`MainActivity` to `collectAsState` on it, so Room's own change
+notifications drive the UI — confirmed fixed by reinstalling and watching
+the dot fill in live without restarting the app.
+
 ## §13 — Android: streaks, widget, reminders, rest-day log
 
 This pass covers the streaks + rest-day log + Home/Log UI slice (built from

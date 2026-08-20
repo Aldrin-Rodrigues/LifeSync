@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The sync server (server/main.py) runs plain uvicorn with no TLS — traffic
+  is encrypted at the WireGuard/Tailscale tunnel layer, not the app layer.
+  Android blocks cleartext HTTP by default for targetSdk 28+, which would
+  break every real sync to the laptop, so it's explicitly allowed here.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>
