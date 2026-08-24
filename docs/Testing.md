@@ -559,9 +559,9 @@ the dot fill in live without restarting the app.
 
 ## §13 — Android: streaks, widget, reminders, rest-day log
 
-This pass covers the streaks + rest-day log + Home/Log UI slice (built from
-the "Second Brain" Nocturne design import) — the Glance widget and
-AlarmManager reminders remain future work.
+Built across two passes: the streaks + rest-day log + Home/Log UI slice
+first, then the Glance widget and AlarmManager reminders (see "Widget and
+reminders" below).
 
 `data/StreakCalculator.kt` is a phone-side Kotlin port of
 `server/streaks.py`'s `_apply` logic — per the "two independent loops"
@@ -597,8 +597,120 @@ allowance.
 
 Verified 2026-08-19: `./gradlew test` — 3/3 `StreakCalculatorTest` cases
 pass. `./gradlew assembleDebug` and `assembleDebugAndroidTest` both succeed.
-**Not verified this pass:** no emulator/`adb` was available in this
-environment, so the §11-style live on-device check (installing the APK,
-logging food/workout/rest entries, and eyeballing the Home screen's streak
-numbers, grace badge, and today's list) was not run — do that before
-treating this as fully done.
+The live on-device check deferred here was carried out in the widget pass
+below.
+
+### Widget and reminders
+
+`widget/StreakWidget.kt` is a Glance `GlanceAppWidget` implementing the
+Nocturne "Second Brain · Glance widget" design, with five responsive
+buckets selected by `SizeMode.Responsive`: 2x1 compact (flame + count),
+2x2 tall (the pair stacked, with status lines), 4x1 wide, 4x2 full
+(last-7 strip and grace bar), and 4x3 full-tall (adds today's row and the
+three log actions, anchored to the bottom edge). Phosphor fill
+icons are vendored as vector drawables under `res/drawable/ic_*.xml` and
+tinted per state — accent when today is covered, `neutral-700` when not.
+`widget/StreakWidgetData.kt` resolves everything the layouts read in one
+pass; its pure half, `StreakWidgetData.from(...)`, is what the unit tests
+drive. `reminders/` holds the daily nudge: `ReminderScheduler` arms a
+single `AlarmManager` alarm at 20:00, `ReminderReceiver` posts the
+notification and re-arms for the next day, and `BootReceiver` re-arms
+after a reboot (AlarmManager drops every alarm on reboot).
+
+The alarm is deliberately **inexact** (`setAndAllowWhileIdle`, not
+`setExactAndAllowWhileIdle`) so the app never needs the
+`SCHEDULE_EXACT_ALARM` permission — a nudge that lands a few minutes late
+is fine; a permission prompt for it would not be.
+
+```bash
+cd android
+./gradlew test
+# ^ expect 19 passed: StreakCalculatorTest (3), StreakWidgetDataTest (8),
+#   ReminderSchedulerTest (3), ReminderCopyTest (5)
+./gradlew connectedDebugAndroidTest
+# ^ expect 5/5 (RawEntryDaoTest + SyncWorkerTest), unchanged by this pass
+```
+
+Coverage: `StreakWidgetDataTest` pins the last-7 strip's ordering
+(oldest-first, ending on today) and its window boundary, meal-label
+dedup/ordering, the singular/plural and count-fallback forms of the TODAY
+row, and that an explicit rest day counts as covering the workout streak.
+`ReminderSchedulerTest` covers the next-fire calculation including the
+re-arm-at-fire-time case, which would otherwise loop. `ReminderCopyTest`
+pins the notification copy across the states that matter — an existing
+streak is named, a zero streak invites rather than threatens, and an
+exhausted grace budget escalates from "at risk" to "breaks tonight".
+
+**Glance's 10-child container limit.** A Glance container renders only its
+first 10 children and silently drops the rest — no error, no log. The
+last-7 strip (label + spacer + 7 cells + 6 spacers = 15) rendered exactly
+4 dots, and `FullLayout`'s column (11 children) dropped its entire
+log-action row. Both now space children with padding instead of
+interleaved `Spacer`s. Worth remembering: this fails silently, so a
+missing element is the only symptom.
+
+**A bucket is a promise Glance clips against.** `FULL_SIZE` originally
+declared 160dp of height for a layout that needs ~256dp, so the two-row
+placement (~220dp) drew the TODAY row's background with its text cut off
+and dropped the buttons entirely — Glance clips, it does not scroll or
+shrink. Splitting it into a two-row bucket (summary only) and a three-row
+bucket (everything) fixed it. When a section goes missing or half-draws,
+suspect the bucket's declared height before the layout code.
+
+**Sizing must come from the launcher, not the design.** `SizeMode.Responsive`
+picks the largest declared bucket that *fits*, so buckets at the design's
+nominal 320dp were unreachable on a 393dp-wide phone and the widget was
+stuck on the tall layout. Reading the launcher's own debug output settled
+it:
+
+```bash
+adb logcat -d | grep 267448330
+# ^ Launcher3 logs, per provider: "paddedSizes: [...]" and
+#   "getMinMaxSizes: Rect(minW, minH - maxW, maxH)" on every resize.
+#   Compare against a system widget (YouTube reached 353dp here) to tell
+#   "this launcher is small" from "my metadata is capping me".
+```
+
+That comparison also exposed `maxResizeWidth`: at 360dp the widget capped
+at 3 of 4 columns (280dp) while YouTube's reached 353dp on the same
+screen, because the launcher compares `maxResize*` against the *unpadded*
+size. It's now set far above any real grid, which the launcher clamps
+anyway.
+
+Verified 2026-08-24 on a real `Pixel_3a_API_VanillaIceCream` AVD:
+
+- `./gradlew test` — 19/19 pass. `connectedDebugAndroidTest` — 5/5 pass.
+- Widget provider registered (`dumpsys appwidget`), all five layouts
+  confirmed on the home screen at 2x1, 2x2, full-width x1, full-width x2
+  and full-width x3, with no clipped or wrapped text.
+- Reminder alarm armed and inexact, confirmed via
+  `adb shell dumpsys alarm | grep -A2 com.lifesync.action.REMIND` —
+  `type=RTC_WAKEUP origWhen=2026-08-24 20:00:00.000 window=+1h0m0s0ms`.
+- Widget deep links: tapping Food / Workout / Rest opens the matching
+  screen directly rather than the home screen.
+- Logged 4 meals + a workout through the UI; the widget updated live to
+  `1 days` on both streaks with both flames lit, today's last-7 cell
+  filled, and "4 meals · Workout done".
+
+**Not verified: the notification actually posting.** Everything up to the
+notification is confirmed — the alarm is armed and inexact, the receiver is
+reachable, `POST_NOTIFICATIONS` is granted, and the copy and scheduling
+maths are unit-tested — but no reminder has been observed firing on a
+device. The reason is below; do this before treating the reminder as done.
+
+**The reminder can't be test-fired from adb.** `ReminderReceiver` is
+`exported="false"`, so a shell-UID broadcast is correctly dropped —
+`am broadcast` reports "Broadcast completed" but the receiver never runs.
+The AVD is a Play Store image with no root, so the clock can't be moved
+from the command line either. To exercise it end to end, set the time
+manually (Settings › System › Date & time, disable automatic time, set to
+just before 20:00) and wait for the rollover.
+
+**Bug found and fixed during the live check:** the widget kept painting
+counts from before the last two entries. Glance applies updates through a
+WorkManager `SessionWorker`, so an update enqueued just before the process
+dies — app swiped from recents, low memory, a reinstall — is lost, and
+nothing re-renders until the half-hourly `updatePeriodMillis` backstop.
+Room held the right data throughout; only delivery failed. `MainActivity`
+now calls `updateStreakWidgets()` on every app open, so opening the app is
+always a way out of a stale widget.

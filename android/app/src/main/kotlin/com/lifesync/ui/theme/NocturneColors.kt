@@ -14,11 +14,15 @@ object NocturneColors {
     val Accent300 = Color(0xFFD2CEFD)
     val Accent400 = Color(0xFFB5ABFC)
     val Accent500 = Color(0xFF968AE0)
+    val Accent700 = Color(0xFF5D5294)
+    val Accent800 = Color(0xFF423A6A)
     val Accent900 = Color(0xFF2B2741)
 
     val Neutral300 = Color(0xFFCFD3E5)
     val Neutral400 = Color(0xFFB2B6CA)
     val Neutral500 = Color(0xFF9397AB)
     val Neutral600 = Color(0xFF75798C)
+    val Neutral700 = Color(0xFF595D6C)
     val Neutral800 = Color(0xFF3F424D)
+    val Neutral900 = Color(0xFF292B31)
 }

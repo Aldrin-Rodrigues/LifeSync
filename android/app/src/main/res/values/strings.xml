@@ -1,3 +1,5 @@
 <resources>
     <string name="app_name">LifeSync</string>
+    <string name="widget_name">Streaks</string>
+    <string name="widget_description">Food and workout streaks at a glance.</string>
 </resources>

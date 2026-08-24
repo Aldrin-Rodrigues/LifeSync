@@ -6,6 +6,7 @@ import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import com.lifesync.data.LifeSyncDatabase
 import com.lifesync.security.CredentialStore
+import com.lifesync.widget.updateStreakWidgets
 
 private const val TAG = "SyncWorker"
 
@@ -31,9 +32,13 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         val api = EntriesApiClient(serverUrl, token)
 
         var anyFailure = false
+        var anySynced = false
         for (entry in dao.getUnsynced()) {
             when (val result = api.postEntry(entry)) {
-                is SyncResult.Accepted -> dao.markSynced(entry.id)
+                is SyncResult.Accepted -> {
+                    dao.markSynced(entry.id)
+                    anySynced = true
+                }
                 is SyncResult.NetworkFailure -> {
                     Log.w(TAG, "network failure syncing entry ${entry.id}", result.cause)
                     anyFailure = true
@@ -43,6 +48,15 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
                     anyFailure = true
                 }
             }
+        }
+
+        if (!anyFailure) {
+            SyncState.recordSuccess(applicationContext)
+        }
+        if (anySynced) {
+            // Repaint the widget's synced-status line without waiting for its
+            // half-hourly refresh.
+            updateStreakWidgets(applicationContext)
         }
 
         return if (anyFailure) Result.retry() else Result.success()

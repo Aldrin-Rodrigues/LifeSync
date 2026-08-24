@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Sized for the variants in the Nocturne widget design: 2x1 compact up to
+  4x2 full. StreakWidget's SizeMode.Responsive picks the layout to match
+  whatever the user resizes to.
+
+  minWidth/minHeight are the pre-Android-12 sizing path and are deliberately
+  kept below one target cell's worth (roughly 70dp per cell on a compact
+  phone): a launcher that derives cells from them rounds *up*, so 160dp/72dp
+  here produced a 3x2 default placement that sat almost at maxResize, which
+  left the resize handles with nowhere to drag. targetCellWidth/Height drive
+  the default on Android 12+.
+
+  maxResize* is deliberately far above any real grid. The launcher clamps to
+  the grid regardless, but it compares these against the *unpadded* widget
+  size, which is larger than the padded size it reports — so a value that
+  looks generous against the visible width still costs a whole column. At
+  360dp this widget capped at 3 of 4 columns (280dp) while a system widget
+  on the same screen reached 353dp.
+
+  updatePeriodMillis is the OS's own 30-minute floor and is only a backstop:
+  real refreshes come from updateStreakWidgets() after a log or a sync.
+-->
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:description="@string/widget_description"
+    android:initialLayout="@layout/glance_default_loading_layout"
+    android:minHeight="40dp"
+    android:minResizeHeight="40dp"
+    android:minResizeWidth="110dp"
+    android:minWidth="110dp"
+    android:maxResizeHeight="640dp"
+    android:maxResizeWidth="720dp"
+    android:previewLayout="@layout/widget_preview"
+    android:resizeMode="horizontal|vertical"
+    android:targetCellHeight="1"
+    android:targetCellWidth="2"
+    android:updatePeriodMillis="1800000"
+    android:widgetCategory="home_screen" />

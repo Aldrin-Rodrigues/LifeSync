@@ -78,6 +78,11 @@ dependencies {
     // POST /entries client.
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
 
+    // Glance: the home-screen streak widget (Task 13).
+    implementation("androidx.glance:glance-appwidget:1.0.0")
+    // DataStore: last-successful-sync timestamp shown in the widget header.
+    implementation("androidx.datastore:datastore-preferences:1.0.0")
+
     testImplementation("junit:junit:4.13.2")
     testImplementation("androidx.work:work-testing:2.9.0")
 

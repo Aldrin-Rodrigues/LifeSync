@@ -1,8 +1,15 @@
 package com.lifesync.ui
 
+import android.Manifest
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -22,9 +29,12 @@ import com.lifesync.data.LifeSyncDatabase
 import com.lifesync.data.MealType
 import com.lifesync.data.RawEntry
 import com.lifesync.data.StreakCalculator
+import com.lifesync.reminders.ReminderScheduler
+import com.lifesync.reminders.Reminders
 import com.lifesync.security.CredentialStore
 import com.lifesync.sync.SyncScheduler
 import com.lifesync.ui.components.Toast
+import com.lifesync.widget.updateStreakWidgets
 import com.lifesync.ui.theme.NocturneColors
 import com.lifesync.ui.theme.NocturneTheme
 import java.time.Instant
@@ -42,6 +52,10 @@ private sealed class Screen {
 }
 
 class MainActivity : ComponentActivity() {
+
+    private val requestNotificationPermission =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { /* denial just means no nudges */ }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
@@ -54,8 +68,24 @@ class MainActivity : ComponentActivity() {
             SyncScheduler.enqueueImmediate(applicationContext)
         }
 
+        Reminders.ensureChannel(applicationContext)
+        ReminderScheduler.schedule(applicationContext)
+
+        // Glance applies updates through a WorkManager SessionWorker, so an
+        // update enqueued just before the process dies (app swiped from
+        // recents, low memory, reinstall) is simply lost and the widget keeps
+        // painting stale counts until its half-hourly refresh. Re-render on
+        // every app open so opening the app is always a way out of that.
+        lifecycleScope.launch { updateStreakWidgets(applicationContext) }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            requestNotificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+
         setContent {
-            var screen by remember { mutableStateOf<Screen>(Screen.Home) }
+            var screen by remember { mutableStateOf(screenFor(intent)) }
             val entries by db.rawEntryDao().observeAll().collectAsState(initial = emptyList())
             var toastMessage by remember { mutableStateOf<String?>(null) }
 
@@ -86,6 +116,7 @@ class MainActivity : ComponentActivity() {
                     screen = Screen.Home
                     toastMessage = confirmationMessage
                     SyncScheduler.enqueueImmediate(applicationContext)
+                    updateStreakWidgets(applicationContext)
                 }
             }
 
@@ -170,6 +201,41 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+
+    // singleTop keeps one instance, so a widget/notification tap arrives here
+    // rather than stacking another copy of the app.
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        recreate()
+    }
+
+    companion object {
+        const val EXTRA_OPEN = "com.lifesync.extra.OPEN"
+        const val OPEN_HOME = "home"
+        const val OPEN_LOG_FOOD = "log_food"
+        const val OPEN_LOG_WORKOUT = "log_workout"
+        const val OPEN_LOG_REST = "log_rest"
+
+        /**
+         * Intent for a widget button or notification action. Each target gets
+         * its own action string: PendingIntents compare by Intent.filterEquals,
+         * which ignores extras, so without it every button would collapse onto
+         * whichever PendingIntent was created first.
+         */
+        fun deepLink(context: Context, target: String): Intent =
+            Intent(context, MainActivity::class.java)
+                .setAction("com.lifesync.action.OPEN_$target")
+                .putExtra(EXTRA_OPEN, target)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+    }
+}
+
+private fun screenFor(intent: Intent?): Screen = when (intent?.getStringExtra(MainActivity.EXTRA_OPEN)) {
+    MainActivity.OPEN_LOG_FOOD -> Screen.Log(EntryType.FOOD)
+    MainActivity.OPEN_LOG_WORKOUT -> Screen.Log(EntryType.WORKOUT)
+    MainActivity.OPEN_LOG_REST -> Screen.Rest
+    else -> Screen.Home
 }
 
 private fun today(zone: ZoneId): LocalDate = LocalDate.now(zone)
