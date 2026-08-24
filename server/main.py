@@ -6,6 +6,7 @@ from fastapi import FastAPI
 from server.api import debug, entries, health
 from server.config import get_settings
 from server.db import create_pool
+from server.ratelimit import RateLimitMiddleware, TokenBucket
 
 
 @asynccontextmanager
@@ -31,6 +32,29 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
 
 app = FastAPI(title="LifeSync sync server", lifespan=lifespan)
+
+_settings = get_settings()
+_authenticated_bucket = TokenBucket(
+    capacity=_settings.rate_limit_authenticated_per_minute,
+    refill_per_minute=_settings.rate_limit_authenticated_per_minute,
+)
+_unauthenticated_bucket = TokenBucket(
+    capacity=_settings.rate_limit_unauthenticated_per_minute,
+    refill_per_minute=_settings.rate_limit_unauthenticated_per_minute,
+)
+# Exposed so tests can refill between cases — the buckets outlive any one
+# TestClient, so a flood in one test would otherwise throttle the next.
+app.state.rate_limit_buckets = {
+    "authenticated": _authenticated_bucket,
+    "unauthenticated": _unauthenticated_bucket,
+}
+app.add_middleware(
+    RateLimitMiddleware,
+    expected_token=_settings.entries_token,
+    authenticated=_authenticated_bucket,
+    unauthenticated=_unauthenticated_bucket,
+)
+
 app.include_router(health.router)
 app.include_router(entries.router)
 app.include_router(debug.router)

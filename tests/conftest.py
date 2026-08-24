@@ -70,6 +70,22 @@ def reset_tables() -> Iterator[None]:
         )
 
 
+@pytest.fixture(autouse=True)
+def reset_rate_limits() -> Iterator[None]:
+    """Refill the rate-limit buckets before every test.
+
+    They're module-level singletons in server.main, so they outlive any one
+    TestClient: without this, a test that deliberately floods the server
+    leaves the next one throttled, and the suite starts failing on ordering
+    rather than on behaviour.
+    """
+    from server.main import app
+
+    for bucket in getattr(app.state, "rate_limit_buckets", {}).values():
+        bucket.reset()
+    yield
+
+
 @pytest.fixture
 def client() -> Iterator[TestClient]:
     from server.main import app

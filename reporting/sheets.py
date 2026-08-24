@@ -83,7 +83,13 @@ def _sync_daily_summary(spreadsheet: gspread.Spreadsheet, rows: list[dict[str, A
     """
     worksheet = _get_or_create_worksheet(spreadsheet, "Daily Summary", len(DAILY_SUMMARY_HEADER))
     existing = worksheet.get_all_values()
-    if not existing:
+    # A tab cleared by hand comes back as [[]], not [] — so an emptiness check
+    # has to look for any non-empty row, not just an empty outer list. Without
+    # restoring the header here the first appended row lands in A1, where the
+    # next run reads it as the header: that date then never updates and gets
+    # appended a second time.
+    if not any(existing):
+        worksheet.update([DAILY_SUMMARY_HEADER], "A1")
         existing = [DAILY_SUMMARY_HEADER]
 
     existing_by_date = {row[0]: (i, row) for i, row in enumerate(existing[1:], start=2)}

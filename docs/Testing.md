@@ -81,6 +81,71 @@ curl -s -m 3 -o /dev/null -w "%{http_code}\n" \
 # ^ expect 000 (connection refused)
 ```
 
+### Rate limiting
+
+`server/ratelimit.py` adds two token buckets, applied as pure-ASGI
+middleware ahead of routing. Defaults: 120/min for requests carrying the
+valid bearer token, 10/min for everything else, both configurable via
+`RATE_LIMIT_AUTHENTICATED_PER_MINUTE` / `RATE_LIMIT_UNAUTHENTICATED_PER_MINUTE`.
+Rejections are `429` with a `Retry-After` header. `/health` is exempt so a
+flood can't starve launchd's liveness check into restarting a healthy
+server.
+
+**Why it's keyed on the token, not the client IP.** With Tailscale Funnel
+on, TLS terminates at Tailscale's edge and plain HTTP is proxied to
+loopback — so every request arrives from 127.0.0.1 and per-IP buckets all
+collapse into one. Worse, a shared bucket means junk traffic throttles the
+phone. Keying on "does this carry the valid token" gives the property that
+matters: an unauthenticated flood drains only the small bucket while the
+phone keeps syncing on its own.
+
+```bash
+.venv/bin/pytest tests/test_ratelimit.py -v
+# ^ expect 8 passed: bucket burst/refill/cap/Retry-After, bearer parsing,
+#   the unauthenticated flood, /health staying exempt, and an authenticated
+#   request still succeeding mid-flood
+
+# the buckets are process-global, so prove they don't leak across tests
+.venv/bin/pytest tests/test_ratelimit.py tests/ -q
+# ^ the flood tests run first; expect the full suite still green
+#   (tests/conftest.py refills them via an autouse fixture)
+```
+
+Live check against the public Funnel hostname:
+
+```bash
+BASE=https://<your-machine>.<tailnet>.ts.net
+TOK=$(grep ENTRIES_TOKEN .env | cut -d= -f2-)
+
+for i in $(seq 1 20); do
+  printf "%s " "$(curl -sS -m 15 -o /dev/null -w '%{http_code}' "$BASE/debug/streaks")"
+done; echo
+# ^ expect ten 401s (reaching the auth check) then 429s
+
+curl -sS -D - -o /dev/null "$BASE/debug/streaks" | grep -i retry-after
+# ^ expect 6 (10/min == one token per 6s)
+
+curl -sS -o /dev/null -w "%{http_code}\n" -H "Authorization: Bearer $TOK" "$BASE/debug/streaks"
+# ^ expect 200 — the flood must not lock the phone out
+```
+
+Verified 2026-08-24 against the live Funnel endpoint: ten 401s then ten
+429s, `Retry-After: 6`, authenticated request 200 during the flood, and
+`/health` 200 throughout.
+
+**Deviation from the architecture, recorded deliberately.** `CLAUDE.md`
+says the server binds only to the Tailscale interface and
+`architecture.md` calls for no cloud broker. Running `tailscale funnel
+8000` publishes it to the public internet instead, to avoid installing
+Tailscale on the phone. The bearer token (43 chars, ~273 bits) is the only
+access control; mutual TLS is not an option because Funnel terminates TLS
+at its edge, so the origin never sees the handshake and cannot demand a
+client certificate. The `ts.net` hostname is not secret either — Funnel
+provisions a TLS certificate for it, and every issued certificate is
+published to public Certificate Transparency logs. Rate limiting is a
+mitigation, not a fix. Turn Funnel off (`tailscale funnel --bg off`) when
+the phone doesn't need to sync from outside the tailnet.
+
 ## §3 — `POST /entries`
 
 Automated tests run against a dedicated `lifesync_test` database, created

@@ -114,7 +114,7 @@ something later.
 - **Tailscale Funnel/Serve** — if you ever want to hit the FastAPI server
   from *outside* your tailnet (e.g., a friend's phone, a public demo)
   without opening a port, this is Tailscale's newer built-in reverse-proxy
-  feature. Not needed for the single-phone/single-laptop v1 design.
+  feature. **Now in use** — see the Funnel entry in §5.
 
 ### 2.3 Sync server — FastAPI
 
@@ -333,6 +333,31 @@ tradeoff, not a bug, since it never touches the phone-side experience.
   the sole copy of all data.
 - **Streaks:** two independent counters (food, workout), see §4 for exact
   logic. Token storage on-device: `EncryptedSharedPreferences`.
+- **Network exposure — revised 2026-08-24, was "Tailscale interface only".**
+  The phone reaches the server through **Tailscale Funnel**
+  (`tailscale funnel 8000`) rather than by joining the tailnet, because the
+  decision was made not to install Tailscale on the phone. Consequences,
+  accepted knowingly:
+  - The server is on the **public internet**, not just the tailnet. The
+    bearer token is the only access control.
+  - The `ts.net` hostname is **not secret**: Funnel provisions a TLS
+    certificate for it, and every issued certificate is published to public
+    Certificate Transparency logs, which are continuously scraped. Assume
+    the URL is discoverable.
+  - **Mutual TLS is not available** as a fix. Funnel terminates TLS at
+    Tailscale's edge and proxies plain HTTP to loopback, so the origin
+    never sees the handshake and cannot demand a client certificate.
+    Client-side certificate pinning would only harden the app against
+    MITM; it cannot restrict who may call the server.
+  - Mitigation added: token-keyed rate limiting (`server/ratelimit.py`,
+    Testing.md §2). It caps the damage; it does not restore the original
+    isolation property.
+  - uvicorn still binds `127.0.0.1` — Funnel proxies to loopback, so the
+    port is never opened on the LAN. The exposure is entirely Funnel's.
+  - To restore the original design: install Tailscale on the phone and use
+    `tailscale serve` (tailnet-only) instead of `funnel`. Until then, turn
+    Funnel off (`tailscale funnel --bg off`) when off-tailnet sync isn't
+    needed.
 
 ## 6. Open questions to resolve during build
 

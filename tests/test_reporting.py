@@ -84,6 +84,35 @@ def test_sync_daily_summary_appends_all_rows_to_a_new_tab():
     worksheet.batch_update.assert_not_called()
 
 
+def test_sync_daily_summary_restores_the_header_when_the_tab_was_cleared_by_hand():
+    spreadsheet = MagicMock()
+    worksheet = spreadsheet.worksheet.return_value
+    # What gspread actually returns for a tab cleared in the UI — one empty
+    # row, not an empty list.
+    worksheet.get_all_values.return_value = [[]]
+
+    rows = [
+        {
+            "date": "2026-08-24",
+            "total_calories": 500,
+            "total_protein_g": 30,
+            "workout_count": 1,
+            "rest_day": False,
+            "food_streak_day": True,
+            "workout_streak_day": True,
+        }
+    ]
+    _sync_daily_summary(spreadsheet, rows)
+
+    worksheet.update.assert_called_once_with([DAILY_SUMMARY_HEADER], "A1")
+    # The day lands in row 2, under the restored header — not in A1, where the
+    # next export would mistake it for the header.
+    worksheet.append_rows.assert_called_once_with(
+        [["2026-08-24", "500", "30", "1", "FALSE", "TRUE", "TRUE"]]
+    )
+    worksheet.batch_update.assert_not_called()
+
+
 def test_sync_daily_summary_updates_only_changed_rows_and_appends_new_dates():
     spreadsheet = MagicMock()
     worksheet = spreadsheet.worksheet.return_value
