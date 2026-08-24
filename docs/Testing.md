@@ -304,6 +304,50 @@ to stub the extractor — extraction now runs in the same request, so
 `parse_status` is never `'pending'` by the time the response returns; the
 old assertion was testing behavior that no longer exists.
 
+### Retrying failed parses
+
+Ollama runs by hand, not as a managed service, so it is down after every
+reboot until someone starts it. The phone keeps accepting and syncing
+entries throughout — the reliability loop is allowed to lag by design — so
+those entries land with `parse_status='failed'` and are silently absent
+from every calorie total. CLAUDE.md requires a failed parse to stay
+queryable *and retriable*; it was queryable from the start, but until now
+nothing retried it.
+
+`server/retry_failed.py` re-runs extraction for every `failed` row through
+the same `process_entry` as a fresh POST, so a recovered row inserts its
+meal/workout and recomputes that day's summary and streaks exactly as the
+original ingest would have.
+
+```bash
+.venv/bin/python -m server.retry_failed --dry-run   # list, touch nothing
+.venv/bin/python -m server.retry_failed             # retry; prints recovered/still-failing
+
+.venv/bin/pytest tests/test_retry_failed.py -v
+# ^ expect 5 passed: recovery clears the error and inserts the meal, the
+#   day's totals recompute, a still-failing row keeps its error, --dry-run
+#   writes nothing, and an empty queue is not an error
+```
+
+Two bugs this surfaced, both fixed:
+
+- **`parse_error` survived a successful retry.** `MARK_PARSED` set only
+  `parse_status`, so a recovered row read `parsed` while still carrying
+  "Failed to connect to Ollama" — self-contradictory, and actively
+  misleading when debugging later. It now clears `parse_error`.
+- **`retry_failed`'s CLI connected without a row factory.** `process_entry`
+  reaches `recompute_streaks`/`recompute_daily_summary`, which index rows
+  by column name, so a tuple-row connection raises `TypeError` — the same
+  shape of bug as `has_exported_today` (§10). It now uses `dict_row` to
+  match `server/db.py`'s pool. Caught because the shared `db` fixture
+  yields tuple rows; `tests/test_retry_failed.py` drives the retry through
+  its own `dict_db` fixture for that reason.
+
+Verified 2026-08-24 against the real database: four entries logged from the
+phone while Ollama was down came back `failed`, and after starting Ollama
+all four recovered to `parsed` with populated `meals` rows and
+`daily_summary` totalling 2200 kcal / 84 g protein.
+
 ## §7 — `daily_summary` recompute
 
 Runs synchronously at the end of every `process_entry` call (Task 6),

@@ -18,7 +18,13 @@ INSERT_WORKOUT = """
     VALUES (%(raw_entry_id)s, %(exercise)s, %(sets)s, %(reps)s, %(weight_kg)s, %(duration_min)s, %(logged_at)s)
 """
 
-MARK_PARSED = "UPDATE raw_entries SET parse_status = 'parsed' WHERE id = %(id)s"
+# parse_error is cleared, not just left behind: a row retried after Ollama
+# was down would otherwise read parse_status='parsed' while still carrying
+# "Failed to connect to Ollama", which contradicts itself and misleads
+# anyone debugging later.
+MARK_PARSED = (
+    "UPDATE raw_entries SET parse_status = 'parsed', parse_error = NULL WHERE id = %(id)s"
+)
 MARK_FAILED = (
     "UPDATE raw_entries SET parse_status = 'failed', parse_error = %(error)s"
     " WHERE id = %(id)s"

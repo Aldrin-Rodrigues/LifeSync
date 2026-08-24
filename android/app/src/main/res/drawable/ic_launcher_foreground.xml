@@ -1,13 +1,22 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!--
+  Phosphor fire (fill weight) — the same glyph the widget and streak cards
+  use, so the launcher icon reads as the same product. Scaled to 60dp and
+  centred inside the 108dp adaptive-icon canvas to stay within the 72dp
+  safe zone that every launcher mask preserves.
+-->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M54,30 L54,78 M30,54 L78,54"
-        android:strokeColor="#FFFFFF"
-        android:strokeWidth="10"
-        android:strokeLineCap="round" />
+    <group
+        android:scaleX="0.234375"
+        android:scaleY="0.234375"
+        android:translateX="24.0"
+        android:translateY="24.0">
+        <path
+            android:fillColor="#9184D9"
+            android:pathData="M143.38,17.85a8,8,0,0,0-12.63,3.41l-22,60.41L84.59,58.26a8,8,0,0,0-11.93.89C51,87.53,40,116.08,40,144a88,88,0,0,0,176,0C216,84.55,165.21,36,143.38,17.85Zm40.51,135.49a57.6,57.6,0,0,1-46.56,46.55A7.65,7.65,0,0,1,136,200a8,8,0,0,1-1.32-15.89c16.57-2.79,30.63-16.85,33.44-33.45a8,8,0,0,1,15.78,2.68Z" />
+    </group>
 </vector>
