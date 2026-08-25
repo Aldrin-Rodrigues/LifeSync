@@ -216,10 +216,15 @@ def test_has_exported_today_reflects_export_runs_table(db):
     assert has_exported_today(db) is True
 
 
-def test_catch_up_skips_when_scheduled_time_not_yet_reached(monkeypatch):
+def test_catch_up_skips_when_last_scheduled_occurrence_already_exported(monkeypatch, db):
     monkeypatch.setenv("SHEETS_EXPORT_HOUR", "23")
     monkeypatch.setenv("SHEETS_EXPORT_MINUTE", "50")
     scheduler_module.get_settings.cache_clear()
+
+    # Simulates last night's export having actually succeeded: a real,
+    # current export_runs row is always after any 2026-08-* frozen date used
+    # in these tests.
+    db.execute("INSERT INTO export_runs DEFAULT VALUES")
 
     monkeypatch.setattr(
         scheduler_module, "datetime", _FrozenDateTime(datetime(2026, 8, 20, 23, 40))
@@ -239,6 +244,26 @@ def test_catch_up_runs_export_when_todays_scheduled_time_was_missed(monkeypatch)
 
     monkeypatch.setattr(
         scheduler_module, "datetime", _FrozenDateTime(datetime(2026, 8, 20, 23, 55))
+    )
+    ran = []
+    monkeypatch.setattr(scheduler_module, "run_export_job", lambda: ran.append(True))
+
+    run_catch_up_export_if_missed()
+
+    assert ran == [True]
+
+
+def test_catch_up_runs_when_a_prior_days_scheduled_time_was_missed(monkeypatch):
+    monkeypatch.setenv("SHEETS_EXPORT_HOUR", "23")
+    monkeypatch.setenv("SHEETS_EXPORT_MINUTE", "50")
+    scheduler_module.get_settings.cache_clear()
+
+    # Restarted the next morning, before today's own scheduled time — the
+    # bug this guards: checking only "did today's slot pass" would see
+    # 09:00 < 23:50 and defer to tonight, silently skipping yesterday's
+    # entirely-missed occurrence.
+    monkeypatch.setattr(
+        scheduler_module, "datetime", _FrozenDateTime(datetime(2026, 8, 25, 9, 0))
     )
     ran = []
     monkeypatch.setattr(scheduler_module, "run_export_job", lambda: ran.append(True))

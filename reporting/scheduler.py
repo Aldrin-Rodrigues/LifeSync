@@ -1,5 +1,5 @@
 import logging
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import psycopg
 from apscheduler.schedulers.background import BackgroundScheduler
@@ -24,6 +24,12 @@ def has_exported_today(conn: Connection) -> bool:
         return bool(cur.fetchone()["exported"])
 
 
+def last_export_at(conn: Connection) -> datetime | None:
+    with conn.cursor(row_factory=dict_row) as cur:
+        cur.execute("SELECT MAX(ran_at) AS last_ran FROM export_runs")
+        return cur.fetchone()["last_ran"]
+
+
 def run_export_job() -> None:
     settings = get_settings()
     try:
@@ -37,31 +43,39 @@ def run_export_job() -> None:
         logger.exception("Sheets export failed")
 
 
+def _most_recent_scheduled_occurrence(now: datetime, hour: int, minute: int) -> datetime:
+    scheduled_today = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
+    return scheduled_today if now >= scheduled_today else scheduled_today - timedelta(days=1)
+
+
 def run_catch_up_export_if_missed() -> None:
-    """Run the export immediately if today's scheduled cron fire was missed.
+    """Run the export immediately if the most recent scheduled cron fire was missed.
 
     BackgroundScheduler's in-memory CronTrigger only fires while the process
-    is alive and running — if the laptop was asleep/off (or the server
-    wasn't running yet) through today's scheduled time, that occurrence is
-    silently dropped rather than replayed, and the next fire is tomorrow's.
-    Called once at server startup, before the regular scheduler starts, so
-    a wake-up doesn't wait a full extra day for the data to catch up.
+    is alive and running — if the laptop was asleep/off through a scheduled
+    time, that occurrence is silently dropped rather than replayed. Checking
+    only "did *today's* slot get missed" isn't enough: if the process
+    restarts the next calendar day, before that day's own scheduled time has
+    arrived, that check sees "today's time hasn't passed yet" and defers to
+    tonight — silently ignoring the fact that yesterday's occurrence was
+    never run at all. Instead this looks at the most recent scheduled
+    occurrence (today's if it's already passed, otherwise yesterday's) and
+    catches up whenever no export has run since then. Called once at server
+    startup, before the regular scheduler starts.
     """
     settings = get_settings()
-    scheduled_today = datetime.now().replace(
-        hour=settings.sheets_export_hour,
-        minute=settings.sheets_export_minute,
-        second=0,
-        microsecond=0,
+    now = datetime.now().astimezone()
+    most_recent_occurrence = _most_recent_scheduled_occurrence(
+        now, settings.sheets_export_hour, settings.sheets_export_minute
     )
-    if datetime.now() < scheduled_today:
-        return
 
     with psycopg.connect(settings.database_url, row_factory=dict_row) as conn:
-        if has_exported_today(conn):
-            return
+        last_ran = last_export_at(conn)
 
-    logger.info("Missed today's scheduled Sheets export — running a catch-up export now")
+    if last_ran is not None and last_ran >= most_recent_occurrence:
+        return
+
+    logger.info("Missed the last scheduled Sheets export — running a catch-up export now")
     run_export_job()
 
 
