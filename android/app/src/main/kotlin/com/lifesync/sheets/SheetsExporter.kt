@@ -17,10 +17,10 @@ import com.lifesync.data.Workout
  * unexported rows so they append; daily_summary upserts by date; streaks is
  * two rows and is rewritten wholesale.
  */
-internal class SheetsExporter(private val api: SheetsApi) {
+internal class SheetsExporter(private val api: SheetsApi) : SheetsExport {
 
     /** Pass 1. Append raw entries that haven't reached the Sheet yet. */
-    fun exportRawEntries(entries: List<RawEntry>) {
+    override fun exportRawEntries(entries: List<RawEntry>) {
         if (entries.isEmpty()) return
         ensureTab(TabSchemas.RAW_ENTRIES, TabSchemas.RAW_ENTRIES_HEADER)
         api.appendRows(TabSchemas.RAW_ENTRIES, entries.map(TabSchemas::rawEntryRow))
@@ -33,7 +33,7 @@ internal class SheetsExporter(private val api: SheetsApi) {
      * what joins these tabs back to raw_entries on a restore — local row ids
      * are reassigned, the key isn't.
      */
-    fun exportParsed(
+    override fun exportParsed(
         meals: List<Meal>,
         workouts: List<Workout>,
         idempotencyKeys: Map<Long, String>,

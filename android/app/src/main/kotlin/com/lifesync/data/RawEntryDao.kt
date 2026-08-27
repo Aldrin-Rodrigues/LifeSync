@@ -4,6 +4,7 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import java.time.Instant
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -32,4 +33,42 @@ interface RawEntryDao {
     // meals/workouts cascade on delete, so this can't orphan extracted rows.
     @Query("DELETE FROM raw_entries WHERE id = :id")
     suspend fun deleteById(id: Long)
+
+    // --- Reconcile pass 1: get the irreplaceable text off the device first. ---
+
+    @Query("SELECT * FROM raw_entries WHERE rawExportedAt IS NULL ORDER BY loggedAt")
+    suspend fun getUnexportedRaw(): List<RawEntry>
+
+    // `synced` is set here too: nothing else writes it now that SyncWorker is
+    // gone, and the home screen still renders a per-entry dot from it. Both
+    // go away with the rest of the server path.
+    @Query("UPDATE raw_entries SET rawExportedAt = :exportedAt, synced = 1 WHERE id = :id")
+    suspend fun markRawExported(id: Long, exportedAt: Instant)
+
+    // --- Reconcile pass 2: parse. ---
+
+    @Query("SELECT * FROM raw_entries WHERE parseStatus = 'pending' ORDER BY loggedAt")
+    suspend fun getPending(): List<RawEntry>
+
+    /** Retryable failures are picked up again by a later run. */
+    @Query("SELECT * FROM raw_entries WHERE parseStatus = 'failed' ORDER BY loggedAt")
+    suspend fun getFailed(): List<RawEntry>
+
+    // parseError is cleared rather than left behind: a row retried after the
+    // API was down would otherwise read 'parsed' while still carrying the old
+    // error, which contradicts itself.
+    @Query("UPDATE raw_entries SET parseStatus = 'parsed', parseError = NULL WHERE id = :id")
+    suspend fun markParsed(id: Long)
+
+    @Query("UPDATE raw_entries SET parseStatus = 'failed', parseError = :error WHERE id = :id")
+    suspend fun markFailed(id: Long, error: String)
+
+    /** Manual retry of a failed parse (T10's retap). */
+    @Query("UPDATE raw_entries SET parseStatus = 'pending', parseError = NULL WHERE id = :id")
+    suspend fun markPendingForRetry(id: Long)
+
+    // --- Reconcile pass 3: parsed rows join back to raw_entries by key. ---
+
+    @Query("SELECT id, idempotencyKey FROM raw_entries WHERE id IN (:ids)")
+    suspend fun idempotencyKeysFor(ids: List<Long>): List<IdempotencyKey>
 }

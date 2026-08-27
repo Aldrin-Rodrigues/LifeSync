@@ -32,7 +32,7 @@ import com.lifesync.data.StreakCalculator
 import com.lifesync.reminders.ReminderScheduler
 import com.lifesync.reminders.Reminders
 import com.lifesync.security.CredentialStore
-import com.lifesync.sync.SyncScheduler
+import com.lifesync.sync.ReconcileScheduler
 import com.lifesync.ui.components.Toast
 import com.lifesync.widget.updateStreakWidgets
 import com.lifesync.ui.theme.NocturneColors
@@ -63,10 +63,8 @@ class MainActivity : ComponentActivity() {
         val credentials = CredentialStore(applicationContext)
         val zone = ZoneId.systemDefault()
 
-        SyncScheduler.schedulePeriodic(applicationContext)
-        if (credentials.isConfigured()) {
-            SyncScheduler.enqueueImmediate(applicationContext)
-        }
+        ReconcileScheduler.schedulePeriodic(applicationContext)
+        ReconcileScheduler.enqueueImmediate(applicationContext)
 
         Reminders.ensureChannel(applicationContext)
         ReminderScheduler.schedule(applicationContext)
@@ -115,7 +113,7 @@ class MainActivity : ComponentActivity() {
                     )
                     screen = Screen.Home
                     toastMessage = confirmationMessage
-                    SyncScheduler.enqueueImmediate(applicationContext)
+                    ReconcileScheduler.enqueueImmediate(applicationContext)
                     updateStreakWidgets(applicationContext)
                 }
             }
@@ -193,9 +191,7 @@ class MainActivity : ComponentActivity() {
                                         credentials.sheetsSpreadsheetId = values.sheetsSpreadsheetId
                                         screen = Screen.Home
                                         toastMessage = "Settings saved"
-                                        if (credentials.isConfigured()) {
-                                            SyncScheduler.enqueueImmediate(applicationContext)
-                                        }
+                                        ReconcileScheduler.enqueueImmediate(applicationContext)
                                     },
                                 )
                             }
