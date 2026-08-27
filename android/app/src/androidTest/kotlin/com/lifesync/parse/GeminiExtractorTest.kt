@@ -82,6 +82,60 @@ class GeminiExtractorTest {
         assertEquals(5, required.length())
     }
 
+    /**
+     * The photo is optional and additive: with none attached the request must be
+     * exactly what it was before photos existed — one text part, and the
+     * unmodified food prompt.
+     */
+    @Test
+    fun withoutAPhotoTheRequestIsTextOnly() {
+        server.enqueue(candidate("""{"description":"x","calories":1,"protein_g":1,"carbs_g":1,"fat_g":1}"""))
+
+        extractor.extractMeal("2 eggs and toast")
+
+        val body = JSONObject(server.takeRequest().body.readUtf8())
+        val parts = body.getJSONArray("contents").getJSONObject(0).getJSONArray("parts")
+        assertEquals("only a text part expected", 1, parts.length())
+        assertEquals("2 eggs and toast", parts.getJSONObject(0).getString("text"))
+
+        val system = body.getJSONObject("systemInstruction")
+            .getJSONArray("parts").getJSONObject(0).getString("text")
+        assertTrue("photo guidance leaked into a text-only request", !system.contains("photo of the meal"))
+    }
+
+    @Test
+    fun withAPhotoTheImageIsSentAsInlineDataAfterTheText() {
+        server.enqueue(candidate("""{"description":"x","calories":1,"protein_g":1,"carbs_g":1,"fat_g":1}"""))
+        val jpeg = byteArrayOf(1, 2, 3, 4, 5)
+
+        extractor.extractMeal("2 eggs and toast", jpeg)
+
+        val body = JSONObject(server.takeRequest().body.readUtf8())
+        val parts = body.getJSONArray("contents").getJSONObject(0).getJSONArray("parts")
+        assertEquals(2, parts.length())
+        assertEquals("text must lead", "2 eggs and toast", parts.getJSONObject(0).getString("text"))
+
+        val inline = parts.getJSONObject(1).getJSONObject("inlineData")
+        assertEquals("image/jpeg", inline.getString("mimeType"))
+        assertTrue(
+            "image bytes not base64-encoded",
+            android.util.Base64.decode(inline.getString("data"), android.util.Base64.NO_WRAP)
+                .contentEquals(jpeg),
+        )
+    }
+
+    @Test
+    fun photoAddsPortionGuidanceToThePrompt() {
+        server.enqueue(candidate("""{"description":"x","calories":1,"protein_g":1,"carbs_g":1,"fat_g":1}"""))
+
+        extractor.extractMeal("2 eggs and toast", byteArrayOf(1, 2, 3))
+
+        val system = JSONObject(server.takeRequest().body.readUtf8())
+            .getJSONObject("systemInstruction").getJSONArray("parts").getJSONObject(0).getString("text")
+        assertTrue("original prompt must be preserved", system.contains("estimate reasonably from typical portion sizes"))
+        assertTrue("photo guidance missing", system.contains("judge portion size"))
+    }
+
     /** Quota exhaustion on the free tier. Must fail cleanly, not write a partial row. */
     @Test
     fun rateLimitRaisesExtractionError() {

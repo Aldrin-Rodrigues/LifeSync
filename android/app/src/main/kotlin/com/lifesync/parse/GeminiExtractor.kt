@@ -1,5 +1,6 @@
 package com.lifesync.parse
 
+import android.util.Log
 import com.lifesync.data.EntryType
 import java.io.IOException
 import java.util.concurrent.TimeUnit
@@ -13,6 +14,8 @@ import org.json.JSONException
 import org.json.JSONObject
 
 private val JSON = "application/json".toMediaType()
+
+private const val TAG = "GeminiExtractor"
 
 private const val DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/"
 
@@ -45,8 +48,18 @@ class GeminiExtractor(
 ) {
     private val baseHttpUrl: HttpUrl = baseUrl.toHttpUrl()
 
-    fun extractMeal(rawText: String): ExtractedMeal {
-        val json = generate(rawText, FOOD_SYSTEM_PROMPT, ExtractionSchema.FOOD)
+    /** [photoJpeg] is optional; when absent the request is identical to a text-only one. */
+    fun extractMeal(rawText: String, photoJpeg: ByteArray? = null): ExtractedMeal {
+        val prompt =
+            if (photoJpeg == null) FOOD_SYSTEM_PROMPT else FOOD_SYSTEM_PROMPT + FOOD_PHOTO_PROMPT_SUFFIX
+        // Whether the image actually made it into the payload isn't visible
+        // from the stored entry — photoUri only says one was attached.
+        Log.i(
+            TAG,
+            "extract food: photo=" + (photoJpeg?.let { "${it.size} bytes" } ?: "none") +
+                ", text=\"$rawText\"",
+        )
+        val json = generate(rawText, prompt, ExtractionSchema.FOOD, photoJpeg)
         return try {
             ExtractedMeal(
                 description = json.getString("description"),
@@ -54,7 +67,7 @@ class GeminiExtractor(
                 proteinG = json.getDouble("protein_g"),
                 carbsG = json.getDouble("carbs_g"),
                 fatG = json.getDouble("fat_g"),
-            )
+            ).also { Log.i(TAG, "extracted: $it") }
         } catch (e: JSONException) {
             throw ExtractionError("Model output failed schema validation: ${e.message}", json.toString(), e)
         }
@@ -82,7 +95,12 @@ class GeminiExtractor(
         EntryType.REST -> throw ExtractionError("Rest entries have nothing to extract")
     }
 
-    private fun generate(rawText: String, systemPrompt: String, schema: JSONObject): JSONObject {
+    private fun generate(
+        rawText: String,
+        systemPrompt: String,
+        schema: JSONObject,
+        photoJpeg: ByteArray? = null,
+    ): JSONObject {
         val body = JSONObject()
             .put(
                 "systemInstruction",
@@ -93,7 +111,7 @@ class GeminiExtractor(
                 listOf(
                     JSONObject()
                         .put("role", "user")
-                        .put("parts", listOf(JSONObject().put("text", rawText)).toJsonArray()),
+                        .put("parts", buildParts(rawText, photoJpeg)),
                 ).toJsonArray(),
             )
             .put(
@@ -159,6 +177,20 @@ class GeminiExtractor(
             throw ExtractionError("Model output was not valid JSON", text, e)
         }
     }
+}
+
+/** Text first, then the image — the text is the user's own account and leads. */
+private fun buildParts(rawText: String, photoJpeg: ByteArray?): org.json.JSONArray {
+    val parts = mutableListOf(JSONObject().put("text", rawText))
+    if (photoJpeg != null) {
+        parts += JSONObject().put(
+            "inlineData",
+            JSONObject()
+                .put("mimeType", "image/jpeg")
+                .put("data", android.util.Base64.encodeToString(photoJpeg, android.util.Base64.NO_WRAP)),
+        )
+    }
+    return parts.toJsonArray()
 }
 
 private fun List<JSONObject>.toJsonArray() = org.json.JSONArray().also { array -> forEach(array::put) }

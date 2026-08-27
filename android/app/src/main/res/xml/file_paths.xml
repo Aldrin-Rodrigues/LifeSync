@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- Camera output for optional meal photos. App-private cache: the photo is
+         transient input (architecture.md §5), so it lives where the OS is free
+         to reclaim it and it never reaches shared storage. -->
+    <cache-path name="meal_photos" path="meal_photos/" />
+</paths>

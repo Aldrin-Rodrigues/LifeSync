@@ -164,7 +164,14 @@ class ReconcileWorker internal constructor(
 
         return try {
             when (entry.entryType) {
-                EntryType.FOOD -> db.mealDao().insert(extractor.extractMeal(text).toMeal(entry))
+                EntryType.FOOD -> {
+                    // Optional: a missing or unreadable photo just means the
+                    // estimate comes from the text alone, as it always did.
+                    val photo = entry.photoUri
+                        ?.let { runCatching { android.net.Uri.parse(it) }.getOrNull() }
+                        ?.let { com.lifesync.ui.MealPhoto.read(applicationContext, it) }
+                    db.mealDao().insert(extractor.extractMeal(text, photo).toMeal(entry))
+                }
                 EntryType.WORKOUT -> db.workoutDao().insert(extractor.extractWorkout(text).toWorkout(entry))
                 EntryType.REST -> Unit
             }

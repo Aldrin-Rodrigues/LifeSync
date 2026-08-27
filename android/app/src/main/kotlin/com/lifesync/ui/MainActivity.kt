@@ -105,6 +105,7 @@ class MainActivity : ComponentActivity() {
                 loggedAt: Instant,
                 confirmationMessage: String,
                 mealType: MealType? = null,
+                photoUri: android.net.Uri? = null,
             ) {
                 lifecycleScope.launch {
                     db.rawEntryDao().insert(
@@ -114,6 +115,7 @@ class MainActivity : ComponentActivity() {
                             rawText = rawText,
                             loggedAt = loggedAt,
                             mealType = mealType,
+                            photoUri = photoUri?.toString(),
                         ),
                     )
                     screen = Screen.Home
@@ -176,13 +178,14 @@ class MainActivity : ComponentActivity() {
                                     recentFood = recentFood,
                                     recentWorkout = recentWorkout,
                                     onBack = { screen = Screen.Home },
-                                    onLog = { entryType, text, time, mealType ->
+                                    onLog = { entryType, text, time, mealType, photoUri ->
                                         log(
                                             entryType,
                                             text,
                                             time.atDate(today(zone)).atZone(zone).toInstant(),
                                             "Logged — streak continues",
                                             mealType,
+                                            photoUri,
                                         )
                                     },
                                 )

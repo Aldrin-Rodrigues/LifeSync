@@ -24,3 +24,14 @@ mentioned and not applicable, e.g. for a pure strength set). Estimate
 reasonably from what's described rather than refusing or leaving a field
 blank.
 """
+
+/**
+ * Appended to FOOD_SYSTEM_PROMPT only when a photo is attached. Kept separate so
+ * the text-only prompt stays byte-identical to parsing/prompts.py — a no-photo
+ * entry must behave exactly as it did before photos existed.
+ */
+internal const val FOOD_PHOTO_PROMPT_SUFFIX = """
+A photo of the meal is attached. Use it to judge portion size and to identify
+anything the text leaves out or describes loosely; the text is still the
+user's own account of what they ate and takes precedence where they conflict.
+"""

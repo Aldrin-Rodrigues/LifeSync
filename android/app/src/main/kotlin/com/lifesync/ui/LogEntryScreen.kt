@@ -46,6 +46,28 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import android.graphics.BitmapFactory
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.PhotoCamera
+import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material3.BottomSheetDefaults
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import com.lifesync.data.EntryType
 import com.lifesync.data.MealType
 import com.lifesync.ui.theme.NocturneColors
@@ -59,7 +81,7 @@ fun LogEntryScreen(
     recentFood: List<String>,
     recentWorkout: List<String>,
     onBack: () -> Unit,
-    onLog: (EntryType, String, LocalTime, MealType?) -> Unit,
+    onLog: (EntryType, String, LocalTime, MealType?, Uri?) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var entryType by remember { mutableStateOf(initialType) }
@@ -67,6 +89,21 @@ fun LogEntryScreen(
     var entryTime by remember { mutableStateOf(LocalTime.now()) }
     var timeEditing by remember { mutableStateOf(false) }
     var mealType by remember { mutableStateOf(MealType.BREAKFAST) }
+    var photoUri by remember { mutableStateOf<Uri?>(null) }
+    var photoSheetOpen by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+
+    // Holds the URI handed to the camera: TakePicture reports success/failure,
+    // not the location it wrote to.
+    var pendingCaptureUri by remember { mutableStateOf<Uri?>(null) }
+
+    val takePhoto = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { saved ->
+        if (saved) photoUri = pendingCaptureUri
+        pendingCaptureUri = null
+    }
+    val pickPhoto = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickVisualMedia(),
+    ) { picked -> if (picked != null) photoUri = picked }
 
     val timeFormatter = remember { DateTimeFormatter.ofPattern("h:mm a") }
     val recentSuggestions = if (entryType == EntryType.FOOD) recentFood else recentWorkout
@@ -154,6 +191,15 @@ fun LogEntryScreen(
             modifier = Modifier.fillMaxWidth().padding(20.dp, 14.dp).height(140.dp),
         )
 
+        // Food only: a workout photo has nothing to contribute to extraction.
+        if (entryType == EntryType.FOOD) {
+            PhotoRow(
+                photoUri = photoUri,
+                onAdd = { photoSheetOpen = true },
+                onRemove = { photoUri = null },
+            )
+        }
+
         if (recentSuggestions.isNotEmpty()) {
             Text(
                 "RECENT",
@@ -187,7 +233,13 @@ fun LogEntryScreen(
         Button(
             onClick = {
                 if (entryText.isNotBlank()) {
-                    onLog(entryType, entryText.trim(), entryTime, if (entryType == EntryType.FOOD) mealType else null)
+                    onLog(
+                        entryType,
+                        entryText.trim(),
+                        entryTime,
+                        if (entryType == EntryType.FOOD) mealType else null,
+                        photoUri.takeIf { entryType == EntryType.FOOD },
+                    )
                 }
             },
             enabled = entryText.isNotBlank(),
@@ -196,6 +248,161 @@ fun LogEntryScreen(
         ) {
             Text("Save", fontSize = 15.sp)
         }
+    }
+
+    if (photoSheetOpen) {
+        PhotoSourceSheet(
+            onDismiss = { photoSheetOpen = false },
+            onTakePhoto = {
+                photoSheetOpen = false
+                val target = MealPhoto.newCaptureUri(context)
+                pendingCaptureUri = target
+                takePhoto.launch(target)
+            },
+            onChooseFromGallery = {
+                photoSheetOpen = false
+                pickPhoto.launch(
+                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                )
+            },
+        )
+    }
+}
+
+/** The dashed "Add photo" affordance, or the attached thumbnail with a remove badge. */
+@Composable
+private fun PhotoRow(photoUri: Uri?, onAdd: () -> Unit, onRemove: () -> Unit) {
+    if (photoUri == null) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(20.dp, 0.dp, 20.dp, 4.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .clickable(onClick = onAdd)
+                .dashedBorder(NocturneColors.Neutral700, RoundedCornerShape(12.dp))
+                .padding(16.dp, 13.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                Icons.Filled.PhotoCamera,
+                contentDescription = null,
+                tint = NocturneColors.Neutral600,
+                modifier = Modifier.size(18.dp),
+            )
+            Spacer(Modifier.width(10.dp))
+            Text("Add photo (optional)", fontSize = 14.sp, color = NocturneColors.Neutral500)
+        }
+    } else {
+        Box(modifier = Modifier.padding(20.dp, 0.dp, 20.dp, 4.dp)) {
+            val thumbnail = rememberThumbnail(photoUri)
+            val frame = Modifier
+                .padding(6.dp)
+                .size(72.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .border(1.dp, NocturneColors.Neutral800, RoundedCornerShape(14.dp))
+            if (thumbnail != null) {
+                Image(
+                    bitmap = thumbnail,
+                    contentDescription = "Attached meal photo",
+                    contentScale = ContentScale.Crop,
+                    modifier = frame,
+                )
+            } else {
+                // Decoding failed or the image is gone; the entry still saves.
+                Box(modifier = frame.background(NocturneColors.Neutral900))
+            }
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .size(22.dp)
+                    .clip(CircleShape)
+                    .background(NocturneColors.Surface)
+                    .border(1.dp, NocturneColors.Neutral700, CircleShape)
+                    .clickable(onClick = onRemove),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    Icons.Filled.Close,
+                    contentDescription = "Remove photo",
+                    tint = NocturneColors.Neutral300,
+                    modifier = Modifier.size(12.dp),
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PhotoSourceSheet(
+    onDismiss: () -> Unit,
+    onTakePhoto: () -> Unit,
+    onChooseFromGallery: () -> Unit,
+) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = NocturneColors.Surface,
+        dragHandle = { BottomSheetDefaults.DragHandle() },
+    ) {
+        Column(modifier = Modifier.fillMaxWidth().padding(22.dp, 0.dp, 22.dp, 26.dp)) {
+            Text("Add Photo", fontSize = 16.5.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(5.dp))
+            // Deliberately not "stays on your device": the photo IS sent to
+            // Gemini to estimate macros. What's true is that it never reaches
+            // the Sheets backup (architecture.md §5).
+            Text(
+                "Photo is optional. It's used once to estimate macros, then kept " +
+                    "on your device — never added to your backup.",
+                fontSize = 12.5.sp,
+                lineHeight = 18.sp,
+                color = NocturneColors.Neutral600,
+            )
+            Spacer(Modifier.height(18.dp))
+            PhotoSourceOption(Icons.Filled.PhotoCamera, "Take Photo", onTakePhoto)
+            Spacer(Modifier.height(10.dp))
+            PhotoSourceOption(Icons.Filled.PhotoLibrary, "Choose from Gallery", onChooseFromGallery)
+            Spacer(Modifier.height(16.dp))
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(NocturneColors.Background)
+                    .clickable(onClick = onDismiss)
+                    .padding(vertical = 13.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("Cancel", fontSize = 15.sp, color = NocturneColors.Neutral500)
+            }
+        }
+    }
+}
+
+@Composable
+private fun PhotoSourceOption(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(NocturneColors.Neutral900)
+            .clickable(onClick = onClick)
+            .padding(16.dp, 15.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(38.dp)
+                .clip(CircleShape)
+                .background(NocturneColors.Accent900),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(icon, contentDescription = null, tint = NocturneColors.Accent300, modifier = Modifier.size(19.dp))
+        }
+        Spacer(Modifier.width(14.dp))
+        Text(label, fontSize = 15.sp)
     }
 }
 
@@ -257,5 +464,38 @@ private fun TimeField(time: LocalTime, onChange: (LocalTime) -> Unit) {
         singleLine = true,
         cursorBrush = androidx.compose.ui.graphics.SolidColor(NocturneColors.Accent),
         modifier = Modifier.width(60.dp).wrapContentHeight(),
+    )
+}
+
+
+/** Decodes a downscaled preview once per URI; full-size meal photos are megapixels. */
+@Composable
+private fun rememberThumbnail(uri: Uri): ImageBitmap? {
+    val context = LocalContext.current
+    return remember(uri) {
+        try {
+            context.contentResolver.openInputStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(
+                    stream,
+                    null,
+                    BitmapFactory.Options().apply { inSampleSize = 8 },
+                )?.asImageBitmap()
+            }
+        } catch (e: Exception) {
+            null
+        }
+    }
+}
+
+/** Compose has no dashed border modifier; the design calls for one on the affordance. */
+private fun Modifier.dashedBorder(color: Color, shape: Shape) = drawBehind {
+    val outline = shape.createOutline(size, layoutDirection, this)
+    drawOutline(
+        outline = outline,
+        color = color,
+        style = Stroke(
+            width = 1.5.dp.toPx(),
+            pathEffect = PathEffect.dashPathEffect(floatArrayOf(9f, 7f)),
+        ),
     )
 }
