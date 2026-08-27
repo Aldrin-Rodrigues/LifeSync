@@ -126,21 +126,20 @@ fun LogEntryScreen(
             Box(modifier = Modifier.width(34.dp))
         }
 
-        SegmentedToggle(
+        PillToggle(
             options = listOf(EntryType.FOOD, EntryType.WORKOUT),
             selected = entryType,
             label = { if (it == EntryType.FOOD) "Food" else "Workout" },
             onSelect = { entryType = it },
             modifier = Modifier.fillMaxWidth().padding(20.dp, 10.dp, 20.dp, 14.dp),
-            fontSize = 14.sp,
         )
 
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp)
-                .background(NocturneColors.Surface, RoundedCornerShape(8.dp))
-                .padding(14.dp, 11.dp)
+                .background(NocturneColors.Surface, RoundedCornerShape(14.dp))
+                .padding(16.dp, 13.dp)
                 .height(IntrinsicSize.Min),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -174,13 +173,12 @@ fun LogEntryScreen(
         }
 
         if (entryType == EntryType.FOOD) {
-            SegmentedToggle(
+            JoinedSegments(
                 options = MealType.entries,
                 selected = mealType,
                 label = { it.label },
                 onSelect = { mealType = it },
-                modifier = Modifier.fillMaxWidth().padding(20.dp, 0.dp, 20.dp, 12.dp),
-                fontSize = 11.5.sp,
+                modifier = Modifier.fillMaxWidth().padding(20.dp, 14.dp, 20.dp, 12.dp),
             )
         }
 
@@ -188,7 +186,8 @@ fun LogEntryScreen(
             value = entryText,
             onValueChange = { entryText = it },
             placeholder = { Text(if (entryType == EntryType.FOOD) "What did you eat?" else "What did you do?") },
-            modifier = Modifier.fillMaxWidth().padding(20.dp, 14.dp).height(140.dp),
+            modifier = Modifier.fillMaxWidth().padding(20.dp, 14.dp).height(170.dp),
+            shape = RoundedCornerShape(16.dp),
         )
 
         // Food only: a workout photo has nothing to contribute to extraction.
@@ -217,7 +216,7 @@ fun LogEntryScreen(
                         onClick = { entryText = suggestion },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(NocturneColors.Surface, RoundedCornerShape(8.dp)),
+                            .background(NocturneColors.Surface, RoundedCornerShape(14.dp)),
                     ) {
                         Text(
                             suggestion,
@@ -243,7 +242,8 @@ fun LogEntryScreen(
                 }
             },
             enabled = entryText.isNotBlank(),
-            modifier = Modifier.fillMaxWidth().padding(20.dp, 12.dp, 20.dp, 20.dp).height(46.dp),
+            modifier = Modifier.fillMaxWidth().padding(20.dp, 12.dp, 20.dp, 20.dp).height(48.dp),
+            shape = RoundedCornerShape(24.dp),
             colors = ButtonDefaults.buttonColors(containerColor = NocturneColors.Accent),
         ) {
             Text("Save", fontSize = 15.sp)
@@ -277,9 +277,9 @@ private fun PhotoRow(photoUri: Uri?, onAdd: () -> Unit, onRemove: () -> Unit) {
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(20.dp, 0.dp, 20.dp, 4.dp)
-                .clip(RoundedCornerShape(12.dp))
+                .clip(RoundedCornerShape(16.dp))
                 .clickable(onClick = onAdd)
-                .dashedBorder(NocturneColors.Neutral700, RoundedCornerShape(12.dp))
+                .dashedBorder(NocturneColors.Neutral700, RoundedCornerShape(16.dp))
                 .padding(16.dp, 13.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -406,44 +406,107 @@ private fun PhotoSourceOption(
     }
 }
 
-/** Squared segmented toggle matching the design's `.seg`/`.seg-opt` classes — a bordered
- * rectangle divided by hairlines, with the selected segment getting its own inset border. */
+/**
+ * The `.seg2` control: separate rounded pills with a gap between them, used for
+ * the Food/Workout choice. Distinct from [JoinedSegments] — the design treats a
+ * top-level mode switch and an in-form segment strip differently.
+ */
 @Composable
-private fun <T> SegmentedToggle(
+private fun <T> PillToggle(
     options: List<T>,
     selected: T,
     label: (T) -> String,
     onSelect: (T) -> Unit,
     modifier: Modifier = Modifier,
-    fontSize: TextUnit = 13.sp,
+    fontSize: TextUnit = 14.sp,
 ) {
+    val shape = RoundedCornerShape(14.dp)
+    Row(modifier = modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        options.forEach { option ->
+            val isSelected = option == selected
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .clip(shape)
+                    .background(if (isSelected) NocturneColors.Accent.copy(alpha = 0.06f) else Color.Transparent)
+                    .border(
+                        if (isSelected) 1.5.dp else 1.dp,
+                        if (isSelected) NocturneColors.Accent else NocturneColors.Divider,
+                        shape,
+                    )
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                    ) { onSelect(option) }
+                    .padding(vertical = 12.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    label(option),
+                    fontSize = fontSize,
+                    color = if (isSelected) NocturneColors.Accent300 else NocturneColors.Neutral300,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * The `.meals` control: one rounded strip divided by hairlines, used for the
+ * meal-type tabs. The selected cell takes its corner rounding from its position
+ * so an end selection follows the container's curve instead of cutting across it.
+ */
+@Composable
+private fun <T> JoinedSegments(
+    options: List<T>,
+    selected: T,
+    label: (T) -> String,
+    onSelect: (T) -> Unit,
+    modifier: Modifier = Modifier,
+    fontSize: TextUnit = 13.5.sp,
+) {
+    val radius = 14.dp
+    val container = RoundedCornerShape(radius)
     Row(
         modifier = modifier
             .height(IntrinsicSize.Min)
-            .clip(RoundedCornerShape(8.dp))
-            .border(1.dp, NocturneColors.Divider, RoundedCornerShape(8.dp)),
+            .clip(container)
+            .border(1.dp, NocturneColors.Divider, container),
     ) {
         options.forEachIndexed { index, option ->
             if (index > 0) {
                 Box(modifier = Modifier.width(1.dp).fillMaxHeight().background(NocturneColors.Divider))
             }
             val isSelected = option == selected
+            val cellShape = when {
+                options.size == 1 -> container
+                index == 0 -> RoundedCornerShape(topStart = radius, bottomStart = radius)
+                index == options.lastIndex -> RoundedCornerShape(topEnd = radius, bottomEnd = radius)
+                else -> RoundedCornerShape(0.dp)
+            }
             Box(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight()
-                    .then(if (isSelected) Modifier.border(1.dp, NocturneColors.Accent) else Modifier)
+                    .then(
+                        if (isSelected) {
+                            Modifier.border(1.5.dp, NocturneColors.Accent, cellShape)
+                        } else {
+                            Modifier
+                        },
+                    )
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
                     ) { onSelect(option) }
-                    .padding(vertical = 9.dp),
+                    .padding(vertical = 12.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
                     label(option),
                     fontSize = fontSize,
-                    color = if (isSelected) NocturneColors.Accent else NocturneColors.Text,
+                    color = if (isSelected) NocturneColors.Accent300 else NocturneColors.Neutral300,
                 )
             }
         }
