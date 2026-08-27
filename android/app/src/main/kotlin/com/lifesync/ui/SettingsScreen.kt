@@ -9,6 +9,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Button
@@ -31,15 +33,27 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lifesync.ui.theme.NocturneColors
 
+/** Everything SettingsScreen reads and writes. Grouped so adding a field
+ *  doesn't widen the callback signature. */
+data class SettingsValues(
+    val serverUrl: String = "",
+    val token: String = "",
+    val geminiApiKey: String = "",
+    val sheetsServiceAccountJson: String = "",
+    val sheetsSpreadsheetId: String = "",
+)
+
 @Composable
 fun SettingsScreen(
-    initialServerUrl: String,
-    initialToken: String,
+    initial: SettingsValues,
     onBack: () -> Unit,
-    onSave: (serverUrl: String, token: String) -> Unit,
+    onSave: (SettingsValues) -> Unit,
 ) {
-    var serverUrl by remember { mutableStateOf(initialServerUrl) }
-    var token by remember { mutableStateOf(initialToken) }
+    var serverUrl by remember { mutableStateOf(initial.serverUrl) }
+    var token by remember { mutableStateOf(initial.token) }
+    var geminiApiKey by remember { mutableStateOf(initial.geminiApiKey) }
+    var serviceAccountJson by remember { mutableStateOf(initial.sheetsServiceAccountJson) }
+    var spreadsheetId by remember { mutableStateOf(initial.sheetsSpreadsheetId) }
 
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
@@ -60,15 +74,52 @@ fun SettingsScreen(
         }
 
         Column(
-            modifier = Modifier.weight(1f).fillMaxWidth().padding(20.dp),
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            Text(
-                "SYNC SERVER",
-                fontSize = 11.sp,
-                letterSpacing = 1.sp,
-                color = NocturneColors.Neutral500,
+            SectionLabel("GEMINI")
+            OutlinedTextField(
+                value = geminiApiKey,
+                onValueChange = { geminiApiKey = it },
+                label = { Text("API key") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+                colors = fieldColors(),
             )
+            Hint(
+                "Used to parse entries into macros. Keep billing disabled on the " +
+                    "Google Cloud project — quota then returns an error instead of a charge.",
+            )
+
+            SectionLabel("GOOGLE SHEETS BACKUP")
+            OutlinedTextField(
+                value = spreadsheetId,
+                onValueChange = { spreadsheetId = it },
+                label = { Text("Spreadsheet ID") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+                colors = fieldColors(),
+            )
+            OutlinedTextField(
+                value = serviceAccountJson,
+                onValueChange = { serviceAccountJson = it },
+                label = { Text("Service account JSON") },
+                placeholder = { Text("Paste the whole key file") },
+                minLines = 3,
+                maxLines = 6,
+                modifier = Modifier.fillMaxWidth(),
+                colors = fieldColors(),
+            )
+            Hint(
+                "Share only this one spreadsheet with the service account — the key " +
+                    "then grants access to nothing else.",
+            )
+
+            SectionLabel("SYNC SERVER (LEGACY)")
             OutlinedTextField(
                 value = serverUrl,
                 onValueChange = { serverUrl = it },
@@ -86,17 +137,29 @@ fun SettingsScreen(
                 modifier = Modifier.fillMaxWidth(),
                 colors = fieldColors(),
             )
-            Text(
-                "Stored encrypted on-device (EncryptedSharedPreferences). Saving " +
-                    "triggers an immediate sync attempt of any unsynced entries.",
-                fontSize = 12.sp,
-                color = NocturneColors.Neutral500,
+            Hint(
+                "The laptop sync path, retained until the on-device pipeline ships. " +
+                    "Saving triggers an immediate sync of any unsynced entries.",
             )
+
+            Hint("All values are stored encrypted on-device (EncryptedSharedPreferences).")
         }
 
         Row(modifier = Modifier.fillMaxWidth().padding(20.dp, 16.dp, 20.dp, 22.dp)) {
             Button(
-                onClick = { onSave(serverUrl.trim(), token.trim()) },
+                onClick = {
+                    onSave(
+                        SettingsValues(
+                            serverUrl = serverUrl.trim(),
+                            token = token.trim(),
+                            geminiApiKey = geminiApiKey.trim(),
+                            // Not trimmed to a single line: a pasted key file is
+                            // multi-line JSON and must survive intact.
+                            sheetsServiceAccountJson = serviceAccountJson.trim(),
+                            sheetsSpreadsheetId = spreadsheetId.trim(),
+                        ),
+                    )
+                },
                 modifier = Modifier.fillMaxWidth().height(44.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = NocturneColors.Accent),
             ) {
@@ -112,4 +175,19 @@ private fun fieldColors() = OutlinedTextFieldDefaults.colors(
     unfocusedBorderColor = NocturneColors.Divider,
     focusedLabelColor = NocturneColors.Accent300,
     cursorColor = NocturneColors.Accent,
+)
+
+@Composable
+private fun SectionLabel(text: String) = Text(
+    text,
+    fontSize = 11.sp,
+    letterSpacing = 1.sp,
+    color = NocturneColors.Neutral500,
+)
+
+@Composable
+private fun Hint(text: String) = Text(
+    text,
+    fontSize = 12.sp,
+    color = NocturneColors.Neutral500,
 )

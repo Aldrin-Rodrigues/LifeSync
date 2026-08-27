@@ -174,12 +174,23 @@ class MainActivity : ComponentActivity() {
 
                             is Screen.Settings -> {
                                 SettingsScreen(
-                                    initialServerUrl = credentials.serverUrl.orEmpty(),
-                                    initialToken = credentials.token.orEmpty(),
+                                    initial = SettingsValues(
+                                        serverUrl = credentials.serverUrl.orEmpty(),
+                                        token = credentials.token.orEmpty(),
+                                        geminiApiKey = credentials.geminiApiKey.orEmpty(),
+                                        sheetsServiceAccountJson =
+                                            credentials.sheetsServiceAccountJson.orEmpty(),
+                                        sheetsSpreadsheetId =
+                                            credentials.sheetsSpreadsheetId.orEmpty(),
+                                    ),
                                     onBack = { screen = Screen.Home },
-                                    onSave = { serverUrl, token ->
-                                        credentials.serverUrl = serverUrl
-                                        credentials.token = token
+                                    onSave = { values ->
+                                        credentials.serverUrl = values.serverUrl
+                                        credentials.token = values.token
+                                        credentials.geminiApiKey = values.geminiApiKey
+                                        credentials.sheetsServiceAccountJson =
+                                            values.sheetsServiceAccountJson
+                                        credentials.sheetsSpreadsheetId = values.sheetsSpreadsheetId
                                         screen = Screen.Home
                                         toastMessage = "Settings saved"
                                         if (credentials.isConfigured()) {
