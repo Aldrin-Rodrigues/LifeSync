@@ -37,6 +37,36 @@ def test_new_entry_is_stored_and_parsed(client, auth, db, monkeypatch):
     )
 
 
+def test_new_entry_triggers_a_sheets_export_when_configured(client, auth, monkeypatch):
+    monkeypatch.setattr(
+        "server.api.entries.get_settings",
+        lambda: type("Settings", (), {"google_sheet_id": "sheet-id"})(),
+    )
+    ran = []
+    monkeypatch.setattr("reporting.scheduler.run_export_job", lambda: ran.append(True))
+
+    response = client.post("/entries", json=FOOD_ENTRY, headers=auth)
+
+    assert response.status_code == 201
+    # TestClient runs BackgroundTasks synchronously as part of the request,
+    # so the export has already happened by the time we get the response.
+    assert ran == [True]
+
+
+def test_new_entry_skips_export_when_sheets_is_unconfigured(client, auth, monkeypatch):
+    monkeypatch.setattr(
+        "server.api.entries.get_settings",
+        lambda: type("Settings", (), {"google_sheet_id": ""})(),
+    )
+    ran = []
+    monkeypatch.setattr("reporting.scheduler.run_export_job", lambda: ran.append(True))
+
+    response = client.post("/entries", json=FOOD_ENTRY, headers=auth)
+
+    assert response.status_code == 201
+    assert ran == []
+
+
 def test_reposting_same_key_does_not_duplicate(client, auth, db):
     """A WorkManager retry of an already-accepted POST must be a no-op."""
     first = client.post("/entries", json=FOOD_ENTRY, headers=auth)

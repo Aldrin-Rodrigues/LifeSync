@@ -28,6 +28,13 @@ def test_database() -> Iterator[None]:
     # (which builds the pool directly) see the test values.
     os.environ["DATABASE_URL"] = TEST_DB_URL
     os.environ["ENTRIES_TOKEN"] = TEST_TOKEN
+    # Force Sheets export off for the whole suite regardless of what's in
+    # .env: without this, every client-fixture lifespan and (since the
+    # per-entry export trigger) every POST /entries hits the real Google
+    # Sheets API — slow, quota-exhausting, and racing test teardown's
+    # TRUNCATE for the same rows (real deadlocks were observed). Tests that
+    # want to exercise the export path opt in explicitly via monkeypatch.
+    os.environ["GOOGLE_SHEET_ID"] = ""
 
     from server.config import get_settings
 
