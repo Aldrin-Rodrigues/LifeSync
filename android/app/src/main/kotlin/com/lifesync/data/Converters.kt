@@ -18,6 +18,13 @@ class Converters {
         EntryType.entries.first { it.wireValue == value }
 
     @TypeConverter
+    fun fromParseStatus(value: ParseStatus): String = value.wireValue
+
+    @TypeConverter
+    fun toParseStatus(value: String): ParseStatus =
+        ParseStatus.entries.first { it.wireValue == value }
+
+    @TypeConverter
     fun fromMealType(value: MealType?): String? = value?.wireValue
 
     @TypeConverter

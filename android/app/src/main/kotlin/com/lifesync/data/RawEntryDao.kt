@@ -28,4 +28,8 @@ interface RawEntryDao {
 
     @Query("UPDATE raw_entries SET synced = 1 WHERE id = :id")
     suspend fun markSynced(id: Long)
+
+    // meals/workouts cascade on delete, so this can't orphan extracted rows.
+    @Query("DELETE FROM raw_entries WHERE id = :id")
+    suspend fun deleteById(id: Long)
 }

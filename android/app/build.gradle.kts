@@ -46,6 +46,9 @@ android {
 
     sourceSets["main"].kotlin.srcDirs("src/main/kotlin")
     sourceSets["androidTest"].kotlin.srcDirs("src/androidTest/kotlin")
+    // Room's exported schema JSONs, so MigrationTestHelper can build a real
+    // old-version database instead of one hand-written in the test.
+    sourceSets["androidTest"].assets.srcDir("$projectDir/schemas")
     sourceSets["test"].kotlin.srcDirs("src/test/kotlin")
 }
 
