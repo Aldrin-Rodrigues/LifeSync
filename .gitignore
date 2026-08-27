@@ -50,3 +50,7 @@ docs/To_Dos.md
 # Gradle wrapper jar is required for ./gradlew to work standalone — the
 # blanket *.jar rule above would otherwise exclude it.
 !android/gradle/wrapper/gradle-wrapper.jar
+
+# Local Gemini API key for the live extraction test (never commit)
+gemini-key.local
+android/gemini-key.local
