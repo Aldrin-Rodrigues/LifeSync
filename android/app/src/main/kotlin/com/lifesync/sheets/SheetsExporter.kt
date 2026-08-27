@@ -9,9 +9,9 @@ import com.lifesync.data.Workout
 /**
  * Writes the five exporter-owned tabs (architecture.md §2.6).
  *
- * Split into raw and parsed halves so the reconcile worker can run them as
- * separate passes: the raw export must not wait on Gemini, since raw_text is
- * the irreplaceable artifact and parsing is the slowest, least reliable step.
+ * Split so the reconcile worker can run each piece independently: the raw
+ * export must not wait on Gemini (raw_text is the irreplaceable artifact),
+ * and each append must be watermarked before the next step runs.
  *
  * Both halves are safe to re-run. The three watermarked tabs are fed only
  * unexported rows so they append; daily_summary upserts by date; streaks is
@@ -27,46 +27,38 @@ internal class SheetsExporter(private val api: SheetsApi) : SheetsExport {
     }
 
     /**
-     * Pass 3. Extracted rows plus the derived tabs.
+     * Pass 3a. Each append is a separate call so the worker can watermark the
+     * rows it just sent before attempting anything else — a failure in a later
+     * step must never cause an already-appended row to be sent twice.
      *
      * [idempotencyKeys] maps rawEntryId to the parent entry's key, which is
      * what joins these tabs back to raw_entries on a restore — local row ids
      * are reassigned, the key isn't.
      */
-    override fun exportParsed(
-        meals: List<Meal>,
-        workouts: List<Workout>,
-        idempotencyKeys: Map<Long, String>,
-        summaries: List<DailySummary>,
-        foodStreak: StreakCalculator.StreakState,
-        workoutStreak: StreakCalculator.StreakState,
-    ) {
-        if (meals.isNotEmpty()) {
-            ensureTab(TabSchemas.MEALS, TabSchemas.MEALS_HEADER)
-            api.appendRows(
-                TabSchemas.MEALS,
-                meals.mapNotNull { meal ->
-                    idempotencyKeys[meal.rawEntryId]?.let { TabSchemas.mealRow(meal, it) }
-                },
-            )
-        }
+    override fun exportMeals(meals: List<Meal>, idempotencyKeys: Map<Long, String>) {
+        if (meals.isEmpty()) return
+        ensureTab(TabSchemas.MEALS, TabSchemas.MEALS_HEADER)
+        api.appendRows(
+            TabSchemas.MEALS,
+            meals.mapNotNull { meal ->
+                idempotencyKeys[meal.rawEntryId]?.let { TabSchemas.mealRow(meal, it) }
+            },
+        )
+    }
 
-        if (workouts.isNotEmpty()) {
-            ensureTab(TabSchemas.WORKOUTS, TabSchemas.WORKOUTS_HEADER)
-            api.appendRows(
-                TabSchemas.WORKOUTS,
-                workouts.mapNotNull { workout ->
-                    idempotencyKeys[workout.rawEntryId]?.let { TabSchemas.workoutRow(workout, it) }
-                },
-            )
-        }
-
-        exportDailySummary(summaries)
-        exportStreaks(foodStreak, workoutStreak)
+    override fun exportWorkouts(workouts: List<Workout>, idempotencyKeys: Map<Long, String>) {
+        if (workouts.isEmpty()) return
+        ensureTab(TabSchemas.WORKOUTS, TabSchemas.WORKOUTS_HEADER)
+        api.appendRows(
+            TabSchemas.WORKOUTS,
+            workouts.mapNotNull { workout ->
+                idempotencyKeys[workout.rawEntryId]?.let { TabSchemas.workoutRow(workout, it) }
+            },
+        )
     }
 
     /** Upsert by date — see SheetsUpsert for why this isn't a clear-and-rewrite. */
-    fun exportDailySummary(summaries: List<DailySummary>) {
+    override fun exportDailySummary(summaries: List<DailySummary>) {
         if (summaries.isEmpty()) return
         val header = TabSchemas.DAILY_SUMMARY_HEADER
         ensureTab(TabSchemas.DAILY_SUMMARY, header)
@@ -86,7 +78,7 @@ internal class SheetsExporter(private val api: SheetsApi) : SheetsExport {
     }
 
     /** Always exactly two rows, so a clear + rewrite stays cheap regardless of history. */
-    fun exportStreaks(food: StreakCalculator.StreakState, workout: StreakCalculator.StreakState) {
+    override fun exportStreaks(food: StreakCalculator.StreakState, workout: StreakCalculator.StreakState) {
         ensureTab(TabSchemas.STREAKS, TabSchemas.STREAKS_HEADER)
         api.clearTab(TabSchemas.STREAKS)
         api.writeRows(

@@ -10,9 +10,19 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.sync.withLock
 
 private const val IMMEDIATE_WORK_NAME = "reconcile-now"
 private const val PERIODIC_WORK_NAME = "reconcile-periodic"
+
+// WorkManager only serialises within a unique-work name, so the on-save run
+// and the hourly tick are separate chains and could otherwise overlap — both
+// reading getUnexported() before either marks, and appending the same rows
+// twice. A process-wide lock is enough: both run in this one app process.
+private val reconcileLock = kotlinx.coroutines.sync.Mutex()
+
+internal suspend fun <T> withReconcileLock(block: suspend () -> T): T =
+    reconcileLock.withLock { block() }
 
 /**
  * Triggers for the reconcile worker: on every save, plus an hourly tick.

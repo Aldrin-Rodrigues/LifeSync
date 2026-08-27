@@ -180,29 +180,60 @@ class SheetsExporterTest {
     /** Extracted rows join back to raw_entries by key, not by local row id. */
     @Test
     fun parsedRowsCarryTheParentIdempotencyKey() {
-        enqueueTabs(TabSchemas.MEALS, TabSchemas.WORKOUTS, TabSchemas.STREAKS)
-        server.enqueue(ok()) // meals append
-        server.enqueue(ok()) // workouts append
-        server.enqueue(ok()) // streaks clear
-        server.enqueue(ok()) // streaks write
+        enqueueTabs(TabSchemas.MEALS)
+        server.enqueue(ok())
 
-        exporter.exportParsed(
-            meals = listOf(meal(rawEntryId = 7)),
-            workouts = listOf(workout(rawEntryId = 8)),
-            idempotencyKeys = mapOf(7L to "key-meal", 8L to "key-workout"),
-            summaries = emptyList(),
-            foodStreak = StreakCalculator.StreakState(1, 1, null),
-            workoutStreak = StreakCalculator.StreakState(0, 0, null),
-        )
+        exporter.exportMeals(listOf(meal(rawEntryId = 7)), mapOf(7L to "key-meal"))
 
         server.takeRequest() // token
         server.takeRequest() // tab list
-        val mealRow = JSONObject(server.takeRequest().body.readUtf8()).getJSONArray("values").getJSONArray(0)
-        assertEquals("key-meal", mealRow.getString(0))
-        assertEquals("320", mealRow.getString(2))
+        val row = JSONObject(server.takeRequest().body.readUtf8()).getJSONArray("values").getJSONArray(0)
+        assertEquals("key-meal", row.getString(0))
+        assertEquals("320", row.getString(2))
+    }
 
-        val workoutRow = JSONObject(server.takeRequest().body.readUtf8()).getJSONArray("values").getJSONArray(0)
-        assertEquals("key-workout", workoutRow.getString(0))
+    /**
+     * Regression: tab names go into the path raw and are percent-encoded once
+     * by OkHttp. Pre-encoding produced %2520, which Google decoded to the
+     * literal text "Daily%20Totals" and rejected with "Unable to parse range".
+     * Every tab whose name contains a space failed in production.
+     */
+    @Test
+    fun spacedTabNameIsEncodedExactlyOnce() {
+        enqueueTabs(TabSchemas.RAW_ENTRIES)
+        server.enqueue(ok())
+
+        exporter.exportRawEntries(listOf(entry("key-1", EntryType.FOOD, "eggs")))
+
+        server.takeRequest() // token
+        server.takeRequest() // tab list
+        val path = server.takeRequest().path!!
+
+        assertTrue("double-encoded: $path", !path.contains("%2520"))
+        assertEquals(
+            "${TabSchemas.RAW_ENTRIES}:append",
+            java.net.URLDecoder.decode(path.substringAfter("values/").substringBefore("?"), "UTF-8"),
+        )
+    }
+
+    /** The tab that actually broke: the daily-totals read is a GET on the range. */
+    @Test
+    fun dailyTotalsReadUsesASingleEncodedRange() {
+        enqueueTabs(TabSchemas.DAILY_SUMMARY)
+        server.enqueue(valuesResponse(listOf(TabSchemas.DAILY_SUMMARY_HEADER)))
+        server.enqueue(ok())
+
+        exporter.exportDailySummary(listOf(summary(LocalDate.of(2026, 8, 27), 2100)))
+
+        server.takeRequest() // token
+        server.takeRequest() // tab list
+        val readPath = server.takeRequest().path!!
+
+        assertTrue("double-encoded: $readPath", !readPath.contains("%2520"))
+        assertEquals(
+            TabSchemas.DAILY_SUMMARY,
+            java.net.URLDecoder.decode(readPath.substringAfter("values/"), "UTF-8"),
+        )
     }
 
     /** A stale token must be dropped so the next run re-mints rather than replaying it. */

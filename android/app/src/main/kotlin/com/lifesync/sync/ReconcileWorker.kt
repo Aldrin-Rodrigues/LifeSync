@@ -73,7 +73,7 @@ class ReconcileWorker internal constructor(
         }
     }
 
-    override suspend fun doWork(): Result {
+    override suspend fun doWork(): Result = withReconcileLock {
         val db = LifeSyncDatabase.getInstance(applicationContext)
         val credentials = CredentialStore(applicationContext)
         val entries = db.rawEntryDao()
@@ -139,7 +139,7 @@ class ReconcileWorker internal constructor(
         if (!anyFailure) {
             SyncState.recordSuccess(applicationContext, deps.now())
         }
-        return if (anyFailure) Result.retry() else Result.success()
+        if (anyFailure) Result.retry() else Result.success()
     }
 
     /** @return true when the entry reached a terminal state without error. */
@@ -179,34 +179,54 @@ class ReconcileWorker internal constructor(
         }
     }
 
+    /**
+     * Each append is watermarked immediately after it succeeds. Batching the
+     * marks until the end meant that a failure in a later step left rows that
+     * were already in the Sheet still flagged unexported — so every retry
+     * appended them again. That produced real duplicate rows in production.
+     *
+     * Daily totals and streaks need no watermark: one upserts by date, the
+     * other clears and rewrites, so both are safe to repeat.
+     */
     private suspend fun exportParsed(db: LifeSyncDatabase, exporter: SheetsExport): Boolean {
         val meals = db.mealDao().getUnexported()
         val workouts = db.workoutDao().getUnexported()
         val allEntries = db.rawEntryDao().getAll()
-        if (meals.isEmpty() && workouts.isEmpty() && allEntries.isEmpty()) return false
+        if (allEntries.isEmpty()) return false
 
         val keys = db.rawEntryDao()
             .idempotencyKeysFor((meals.map { it.rawEntryId } + workouts.map { it.rawEntryId }).distinct())
             .associate { it.id to it.idempotencyKey }
 
-        exporter.exportParsed(
-            meals = meals,
-            workouts = workouts,
-            idempotencyKeys = keys,
-            summaries = com.lifesync.data.DailySummaryCalculator.all(
+        var progressed = false
+
+        if (meals.isNotEmpty()) {
+            exporter.exportMeals(meals, keys)
+            val at = deps.now()
+            meals.forEach { db.mealDao().markExported(it.id, at) }
+            progressed = true
+        }
+
+        if (workouts.isNotEmpty()) {
+            exporter.exportWorkouts(workouts, keys)
+            val at = deps.now()
+            workouts.forEach { db.workoutDao().markExported(it.id, at) }
+            progressed = true
+        }
+
+        exporter.exportDailySummary(
+            com.lifesync.data.DailySummaryCalculator.all(
                 allEntries,
                 db.mealDao().getAll(),
                 db.workoutDao().getAll(),
                 deps.zone,
             ),
-            foodStreak = StreakCalculator.foodStreak(allEntries, deps.zone),
-            workoutStreak = StreakCalculator.workoutStreak(allEntries, deps.zone),
         )
-
-        val at = deps.now()
-        meals.forEach { db.mealDao().markExported(it.id, at) }
-        workouts.forEach { db.workoutDao().markExported(it.id, at) }
-        return true
+        exporter.exportStreaks(
+            StreakCalculator.foodStreak(allEntries, deps.zone),
+            StreakCalculator.workoutStreak(allEntries, deps.zone),
+        )
+        return progressed
     }
 }
 

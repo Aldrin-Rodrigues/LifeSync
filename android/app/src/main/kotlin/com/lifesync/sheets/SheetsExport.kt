@@ -14,12 +14,11 @@ import com.lifesync.data.Workout
 internal interface SheetsExport {
     fun exportRawEntries(entries: List<RawEntry>)
 
-    fun exportParsed(
-        meals: List<Meal>,
-        workouts: List<Workout>,
-        idempotencyKeys: Map<Long, String>,
-        summaries: List<DailySummary>,
-        foodStreak: StreakCalculator.StreakState,
-        workoutStreak: StreakCalculator.StreakState,
-    )
+    fun exportMeals(meals: List<Meal>, idempotencyKeys: Map<Long, String>)
+
+    fun exportWorkouts(workouts: List<Workout>, idempotencyKeys: Map<Long, String>)
+
+    fun exportDailySummary(summaries: List<DailySummary>)
+
+    fun exportStreaks(food: StreakCalculator.StreakState, workout: StreakCalculator.StreakState)
 }

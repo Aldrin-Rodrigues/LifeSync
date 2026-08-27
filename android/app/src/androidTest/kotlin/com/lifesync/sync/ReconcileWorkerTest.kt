@@ -52,8 +52,12 @@ class ReconcileWorkerTest {
     /** Records pass order so the raw-before-parse guarantee can be asserted. */
     class CallRecorder {
         val calls = mutableListOf<String>()
+        /** Every key ever appended — a duplicate here is a duplicate row in the Sheet. */
+        val exportedMealKeys = mutableListOf<String>()
         var rawExportFails = false
-        var parsedExportFails = false
+        var mealExportFails = false
+        var workoutExportFails = false
+        var dailySummaryFails = false
     }
 
     @Before
@@ -83,7 +87,10 @@ class ReconcileWorkerTest {
         val result = runWorker()
 
         assertEquals(ListenableWorker.Result.success(), result)
-        assertEquals(listOf("exportRaw", "exportParsed"), recorder.calls)
+        assertEquals(
+            listOf("exportRaw", "exportMeals", "exportDailySummary", "exportStreaks"),
+            recorder.calls,
+        )
 
         val entry = entries.getAll().single()
         assertEquals(ParseStatus.PARSED, entry.parseStatus)
@@ -174,6 +181,42 @@ class ReconcileWorkerTest {
         assertEquals(ListenableWorker.Result.retry(), result)
         assertNull("must stay unexported", entries.getAll().single().rawExportedAt)
         assertEquals("parsing still ran", ParseStatus.PARSED, entries.getAll().single().parseStatus)
+    }
+
+    /**
+     * The production bug: a meal was appended, then the daily-totals step
+     * threw, so the watermark was never written and every WorkManager retry
+     * appended the same row again. Three identical rows reached the Sheet.
+     */
+    @Test
+    fun laterFailureDoesNotCauseTheSameMealToBeAppendedTwice() = runBlocking {
+        recorder.dailySummaryFails = true
+        insert(EntryType.FOOD, "millets and chicken breast")
+        gemini.enqueue(mealResponse())
+
+        assertEquals(ListenableWorker.Result.retry(), runWorker())
+        assertEquals(1, recorder.exportedMealKeys.size)
+
+        // WorkManager retries; the meal is already in the Sheet.
+        runWorker()
+
+        assertEquals(
+            "meal re-appended after a later step failed",
+            1,
+            recorder.exportedMealKeys.distinct().size,
+        )
+        assertEquals("meal appended twice", 1, recorder.exportedMealKeys.size)
+    }
+
+    /** A failed meal append must leave the row unwatermarked so it retries. */
+    @Test
+    fun mealExportFailureLeavesRowForRetry() = runBlocking {
+        recorder.mealExportFails = true
+        insert(EntryType.FOOD, "2 eggs and toast")
+        gemini.enqueue(mealResponse())
+
+        assertEquals(ListenableWorker.Result.retry(), runWorker())
+        assertNull("must stay unexported", db.mealDao().getAll().single().exportedAt)
     }
 
     @Test
@@ -291,15 +334,26 @@ private class FakeExporter(private val recorder: ReconcileWorkerTest.CallRecorde
         if (recorder.rawExportFails) throw SheetsAuthError("raw export unavailable")
     }
 
-    override fun exportParsed(
-        meals: List<Meal>,
-        workouts: List<Workout>,
-        idempotencyKeys: Map<Long, String>,
-        summaries: List<DailySummary>,
-        foodStreak: StreakCalculator.StreakState,
-        workoutStreak: StreakCalculator.StreakState,
+    override fun exportMeals(meals: List<Meal>, idempotencyKeys: Map<Long, String>) {
+        recorder.calls += "exportMeals"
+        recorder.exportedMealKeys += meals.mapNotNull { idempotencyKeys[it.rawEntryId] }
+        if (recorder.mealExportFails) throw SheetsAuthError("meals export unavailable")
+    }
+
+    override fun exportWorkouts(workouts: List<Workout>, idempotencyKeys: Map<Long, String>) {
+        recorder.calls += "exportWorkouts"
+        if (recorder.workoutExportFails) throw SheetsAuthError("workouts export unavailable")
+    }
+
+    override fun exportDailySummary(summaries: List<DailySummary>) {
+        recorder.calls += "exportDailySummary"
+        if (recorder.dailySummaryFails) throw SheetsAuthError("daily totals unavailable")
+    }
+
+    override fun exportStreaks(
+        food: StreakCalculator.StreakState,
+        workout: StreakCalculator.StreakState,
     ) {
-        recorder.calls += "exportParsed"
-        if (recorder.parsedExportFails) throw SheetsAuthError("parsed export unavailable")
+        recorder.calls += "exportStreaks"
     }
 }

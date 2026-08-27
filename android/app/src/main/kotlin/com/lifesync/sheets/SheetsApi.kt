@@ -1,7 +1,6 @@
 package com.lifesync.sheets
 
 import java.io.IOException
-import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
@@ -64,7 +63,8 @@ internal class SheetsApi(
     fun readValues(tab: String): List<List<String>> {
         val url = base.newBuilder()
             .addPathSegment(spreadsheetId)
-            .addPathSegments("values/${tab.encodeRange()}")
+            .addPathSegment("values")
+            .addPathSegment(tab)
             .build()
         val body = execute(Request.Builder().url(url).get())
         return JSONObject(body).optJSONArray("values").orEmptyArray().mapArrays { row ->
@@ -76,7 +76,8 @@ internal class SheetsApi(
         if (rows.isEmpty()) return
         val url = base.newBuilder()
             .addPathSegment(spreadsheetId)
-            .addPathSegments("values/${tab.encodeRange()}:append")
+            .addPathSegment("values")
+            .addPathSegment("$tab:append")
             .addQueryParameter("valueInputOption", "RAW")
             .addQueryParameter("insertDataOption", "INSERT_ROWS")
             .build()
@@ -106,7 +107,8 @@ internal class SheetsApi(
     fun writeRows(tab: String, rows: List<List<String>>, startCell: String = "A1") {
         val url = base.newBuilder()
             .addPathSegment(spreadsheetId)
-            .addPathSegments("values/${"$tab!$startCell".encodeRange()}")
+            .addPathSegment("values")
+            .addPathSegment("$tab!$startCell")
             .addQueryParameter("valueInputOption", "RAW")
             .build()
         val payload = JSONObject().put("values", rows.toJsonValues())
@@ -116,7 +118,8 @@ internal class SheetsApi(
     fun clearTab(tab: String) {
         val url = base.newBuilder()
             .addPathSegment(spreadsheetId)
-            .addPathSegments("values/${tab.encodeRange()}:clear")
+            .addPathSegment("values")
+            .addPathSegment("$tab:clear")
             .build()
         execute(Request.Builder().url(url).post("{}".toRequestBody(JSON)))
     }
@@ -141,8 +144,6 @@ internal class SheetsApi(
         }
     }
 }
-
-private fun String.encodeRange(): String = URLEncoder.encode(this, "UTF-8").replace("+", "%20")
 
 private fun List<List<String>>.toJsonValues(): JSONArray =
     JSONArray().also { outer -> forEach { row -> outer.put(JSONArray().also { r -> row.forEach(r::put) }) } }
