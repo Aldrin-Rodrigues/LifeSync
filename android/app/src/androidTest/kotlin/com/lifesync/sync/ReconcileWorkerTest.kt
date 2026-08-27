@@ -7,9 +7,9 @@ import androidx.work.ListenableWorker
 import androidx.work.WorkerFactory
 import androidx.work.WorkerParameters
 import androidx.work.testing.TestListenableWorkerBuilder
+import com.lifesync.data.DailySummary
 import com.lifesync.data.EntryType
 import com.lifesync.data.LifeSyncDatabase
-import com.lifesync.data.DailySummary
 import com.lifesync.data.Meal
 import com.lifesync.data.ParseStatus
 import com.lifesync.data.RawEntry

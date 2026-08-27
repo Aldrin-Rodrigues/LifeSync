@@ -77,7 +77,7 @@ class SheetsExporterTest {
         assertEquals("key-1", values.getString(0))
         assertEquals("food", values.getString(1))
         assertEquals("2 eggs and toast", values.getString(2))
-        assertEquals("pending", values.getString(4))
+        assertEquals("parse state is no longer exported", 4, values.length())
     }
 
     @Test
@@ -123,11 +123,14 @@ class SheetsExporterTest {
     @Test
     fun dailySummaryReRunIsANoOp() {
         enqueueTabs(TabSchemas.DAILY_SUMMARY)
-        val existing = listOf(
-            TabSchemas.DAILY_SUMMARY_HEADER,
-            TabSchemas.dailySummaryRow(summary(LocalDate.of(2026, 8, 27), 2100)),
+        server.enqueue(
+            valuesResponse(
+                listOf(
+                    TabSchemas.DAILY_SUMMARY_HEADER,
+                    TabSchemas.dailySummaryRow(summary(LocalDate.of(2026, 8, 27), 2100)),
+                ),
+            ),
         )
-        server.enqueue(valuesResponse(existing))
 
         exporter.exportDailySummary(listOf(summary(LocalDate.of(2026, 8, 27), 2100)))
 
@@ -138,11 +141,14 @@ class SheetsExporterTest {
     @Test
     fun dailySummaryUpdatesAChangedDayInPlace() {
         enqueueTabs(TabSchemas.DAILY_SUMMARY)
-        val existing = listOf(
-            TabSchemas.DAILY_SUMMARY_HEADER,
-            TabSchemas.dailySummaryRow(summary(LocalDate.of(2026, 8, 27), 2100)),
+        server.enqueue(
+            valuesResponse(
+                listOf(
+                    TabSchemas.DAILY_SUMMARY_HEADER,
+                    TabSchemas.dailySummaryRow(summary(LocalDate.of(2026, 8, 27), 2100)),
+                ),
+            ),
         )
-        server.enqueue(valuesResponse(existing))
         server.enqueue(ok()) // batchUpdate
 
         exporter.exportDailySummary(listOf(summary(LocalDate.of(2026, 8, 27), 2400)))
@@ -151,7 +157,30 @@ class SheetsExporterTest {
         val update = server.takeRequest()
         assertTrue(update.path!!.contains("values:batchUpdate"))
         val body = JSONObject(update.body.readUtf8())
-        assertEquals("${TabSchemas.DAILY_SUMMARY}!A2:G2", body.getJSONArray("data").getJSONObject(0).getString("range"))
+        assertEquals(
+            "${TabSchemas.DAILY_SUMMARY}!A2:G2",
+            body.getJSONArray("data").getJSONObject(0).getString("range"),
+        )
+    }
+
+    /** The tab that actually broke: the totals read is a GET on the range. */
+    @Test
+    fun dailyTotalsReadUsesASingleEncodedRange() {
+        enqueueTabs(TabSchemas.DAILY_SUMMARY)
+        server.enqueue(valuesResponse(listOf(TabSchemas.DAILY_SUMMARY_HEADER)))
+        server.enqueue(ok())
+
+        exporter.exportDailySummary(listOf(summary(LocalDate.of(2026, 8, 27), 2100)))
+
+        server.takeRequest() // token
+        server.takeRequest() // tab list
+        val readPath = server.takeRequest().path!!
+
+        assertTrue("double-encoded: $readPath", !readPath.contains("%2520"))
+        assertEquals(
+            TabSchemas.DAILY_SUMMARY,
+            java.net.URLDecoder.decode(readPath.substringAfter("values/"), "UTF-8"),
+        )
     }
 
     @Test
@@ -213,26 +242,6 @@ class SheetsExporterTest {
         assertEquals(
             "${TabSchemas.RAW_ENTRIES}:append",
             java.net.URLDecoder.decode(path.substringAfter("values/").substringBefore("?"), "UTF-8"),
-        )
-    }
-
-    /** The tab that actually broke: the daily-totals read is a GET on the range. */
-    @Test
-    fun dailyTotalsReadUsesASingleEncodedRange() {
-        enqueueTabs(TabSchemas.DAILY_SUMMARY)
-        server.enqueue(valuesResponse(listOf(TabSchemas.DAILY_SUMMARY_HEADER)))
-        server.enqueue(ok())
-
-        exporter.exportDailySummary(listOf(summary(LocalDate.of(2026, 8, 27), 2100)))
-
-        server.takeRequest() // token
-        server.takeRequest() // tab list
-        val readPath = server.takeRequest().path!!
-
-        assertTrue("double-encoded: $readPath", !readPath.contains("%2520"))
-        assertEquals(
-            TabSchemas.DAILY_SUMMARY,
-            java.net.URLDecoder.decode(readPath.substringAfter("values/"), "UTF-8"),
         )
     }
 

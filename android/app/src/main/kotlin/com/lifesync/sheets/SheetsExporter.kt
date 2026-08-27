@@ -57,7 +57,14 @@ internal class SheetsExporter(private val api: SheetsApi) : SheetsExport {
         )
     }
 
-    /** Upsert by date — see SheetsUpsert for why this isn't a clear-and-rewrite. */
+    /**
+     * Upsert by date — see SheetsUpsert for why this isn't a clear-and-rewrite.
+     *
+     * Summaries come from the device, which is the source of truth
+     * (architecture.md §2.5). A device that has lost history will therefore
+     * write shorter totals over longer ones; that is accepted, since in normal
+     * use the phone holds everything.
+     */
     override fun exportDailySummary(summaries: List<DailySummary>) {
         if (summaries.isEmpty()) return
         val header = TabSchemas.DAILY_SUMMARY_HEADER

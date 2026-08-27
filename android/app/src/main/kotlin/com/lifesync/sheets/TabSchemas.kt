@@ -29,8 +29,12 @@ internal object TabSchemas {
     const val DAILY_SUMMARY = "Daily Totals"
     const val STREAKS = "Streak State"
 
+    // Only fields that never change after export, which keeps this tab safely
+    // append-only. parse_status used to live here and was always written as
+    // 'pending', because the raw row is exported before parsing and never
+    // revisited — a permanently wrong column. Parse state stays on-device.
     val RAW_ENTRIES_HEADER = listOf(
-        "idempotency_key", "entry_type", "raw_text", "logged_at", "parse_status", "parse_error",
+        "idempotency_key", "entry_type", "raw_text", "logged_at",
     )
     val MEALS_HEADER = listOf(
         "idempotency_key", "description", "calories", "protein_g", "carbs_g", "fat_g", "logged_at",
@@ -51,8 +55,6 @@ internal object TabSchemas {
         entry.entryType.wireValue,
         cell(entry.rawText),
         cell(entry.loggedAt),
-        entry.parseStatus.wireValue,
-        cell(entry.parseError),
     )
 
     /**
