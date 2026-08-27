@@ -140,8 +140,30 @@ unproven. Don't extend them; don't build against them. See the warning in
 
 | | Established choice | Notes |
 |---|---|---|
-| Model | Gemini Flash (free tier), called directly from the app | Replaces Ollama + `llama3.2`. Multimodal, so optional meal photos come free. Structured-output enforcement means `parsing/schema.py`'s JSON schemas become a wire contract rather than a validation backstop. |
-| Cost ceiling | **Never enable billing on the GCP project** | This is the actual mechanism that guarantees zero cost: with no billing account attached, exceeding free-tier quota returns HTTP 429 rather than generating a charge. Free-tier limits (a few requests/minute, low thousands/day) sit orders of magnitude above a few meals a day. |
+| Model | `gemini-flash-lite-latest` — **an alias, deliberately not a pinned version** | Replaces Ollama + `llama3.2`. Multimodal, so optional meal photos come free. Structured-output enforcement means `parsing/schema.py`'s JSON schemas become a wire contract rather than a validation backstop. |
+| Cost ceiling | **Never enable billing on the GCP project** | This is the actual mechanism that guarantees zero cost: with no billing account attached, exceeding free-tier quota returns HTTP 429 rather than generating a charge. |
+
+**Why an alias and not a pinned version (verified 2026-08-27).** Both
+`gemini-2.0-flash` and `gemini-2.5-flash-lite` return 404 against a fresh key —
+*"no longer available to new users"* — and `gemini-2.5-flash-lite` does so while
+still being listed by the models endpoint. Pinning is therefore the larger risk
+here, not the smaller one: a retired model name doesn't degrade extraction, it
+stops it outright, and it would fail silently in a background worker. The alias
+tracks whatever the current lite model is.
+
+The cost is drift — estimates may shift when Google rotates the alias. That is
+acceptable *because* parsed rows are stored and exported (§2.5, §5): past
+numbers never move, only future entries see the new model. Swap the model in
+one constant, `DEFAULT_GEMINI_MODEL`, the way `parsing/extract.py:16` treated
+`MODEL`.
+
+**Free-tier limits, measured (2026-08-27).** The binding limit is
+**per-minute, not per-day**: a burst of rapid A/B calls tripped 429 and quota
+recovered within a minute. At a few entries a day on an hourly reconcile this
+is never approached. 429 was confirmed as the real failure mode on an
+unbilled project — an error, not a charge.
+
+**Measured latency:** ~1.0s median per extraction, real device, real API.
 
 **Why not an on-device model.** A bundled 3B was seriously considered and
 rejected. The device (Nothing Phone 3a Pro, Snapdragon 7s Gen 3, 8/12GB) can
