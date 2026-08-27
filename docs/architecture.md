@@ -254,13 +254,19 @@ token it replaces.
 #### Exporter-owned tabs vs. your analytics tabs
 
 Five tabs are written by the exporter and **must never be hand-edited**:
-`raw_entries`, `meals`, `workouts`, `daily_summary`, `streaks`. The export
-performs clear-and-rewrite or row-level rewrite; a chart, pivot, or computed
-column added *inside* one of these tabs will be silently destroyed on the
-next reconcile.
+**Raw Entries**, **Meals**, **Workouts**, **Daily Totals**, **Streak State**.
+
+The last two are deliberately *not* named "Daily Summary" and "Streaks":
+those already exist in the spreadsheet, written by the laptop exporter, and
+the app's streak schema differs (no `consecutive_gap_days` — it's derived
+now). Distinct names leave the old export intact rather than overwriting it.
+
+The export performs clear-and-rewrite or row-level rewrite; a chart, pivot,
+or computed column added *inside* one of these tabs will be silently
+destroyed on the next reconcile.
 
 Analytics live in **separate tabs that reference the exported ranges by
-formula** (`=QUERY('Daily Summary'!A:G, …)`, pivots sourced from the export
+formula** (`=QUERY('Daily Totals'!A:G, …)`, pivots sourced from the export
 range, charts bound to those). Formula references survive the exporter
 rewriting the underlying rows; anything living inside an exported tab does
 not.

@@ -22,8 +22,12 @@ internal object TabSchemas {
     const val RAW_ENTRIES = "Raw Entries"
     const val MEALS = "Meals"
     const val WORKOUTS = "Workouts"
-    const val DAILY_SUMMARY = "Daily Summary"
-    const val STREAKS = "Streaks"
+    // Deliberately not "Daily Summary"/"Streaks": those tabs already exist in
+    // the spreadsheet, written by the laptop exporter, and the app's Streaks
+    // schema differs (no consecutive_gap_days, which is derived now). Distinct
+    // names keep the old export intact instead of overwriting it.
+    const val DAILY_SUMMARY = "Daily Totals"
+    const val STREAKS = "Streak State"
 
     val RAW_ENTRIES_HEADER = listOf(
         "idempotency_key", "entry_type", "raw_text", "logged_at", "parse_status", "parse_error",

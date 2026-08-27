@@ -151,7 +151,7 @@ class SheetsExporterTest {
         val update = server.takeRequest()
         assertTrue(update.path!!.contains("values:batchUpdate"))
         val body = JSONObject(update.body.readUtf8())
-        assertEquals("Daily Summary!A2:G2", body.getJSONArray("data").getJSONObject(0).getString("range"))
+        assertEquals("${TabSchemas.DAILY_SUMMARY}!A2:G2", body.getJSONArray("data").getJSONObject(0).getString("range"))
     }
 
     @Test
