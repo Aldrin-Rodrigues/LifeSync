@@ -1,0 +1,111 @@
+package com.lifesync.sheets
+
+import com.lifesync.data.DailySummary
+import com.lifesync.data.Meal
+import com.lifesync.data.RawEntry
+import com.lifesync.data.StreakCalculator
+import com.lifesync.data.Workout
+
+/**
+ * Writes the five exporter-owned tabs (architecture.md §2.6).
+ *
+ * Split into raw and parsed halves so the reconcile worker can run them as
+ * separate passes: the raw export must not wait on Gemini, since raw_text is
+ * the irreplaceable artifact and parsing is the slowest, least reliable step.
+ *
+ * Both halves are safe to re-run. The three watermarked tabs are fed only
+ * unexported rows so they append; daily_summary upserts by date; streaks is
+ * two rows and is rewritten wholesale.
+ */
+internal class SheetsExporter(private val api: SheetsApi) {
+
+    /** Pass 1. Append raw entries that haven't reached the Sheet yet. */
+    fun exportRawEntries(entries: List<RawEntry>) {
+        if (entries.isEmpty()) return
+        ensureTab(TabSchemas.RAW_ENTRIES, TabSchemas.RAW_ENTRIES_HEADER)
+        api.appendRows(TabSchemas.RAW_ENTRIES, entries.map(TabSchemas::rawEntryRow))
+    }
+
+    /**
+     * Pass 3. Extracted rows plus the derived tabs.
+     *
+     * [idempotencyKeys] maps rawEntryId to the parent entry's key, which is
+     * what joins these tabs back to raw_entries on a restore — local row ids
+     * are reassigned, the key isn't.
+     */
+    fun exportParsed(
+        meals: List<Meal>,
+        workouts: List<Workout>,
+        idempotencyKeys: Map<Long, String>,
+        summaries: List<DailySummary>,
+        foodStreak: StreakCalculator.StreakState,
+        workoutStreak: StreakCalculator.StreakState,
+    ) {
+        if (meals.isNotEmpty()) {
+            ensureTab(TabSchemas.MEALS, TabSchemas.MEALS_HEADER)
+            api.appendRows(
+                TabSchemas.MEALS,
+                meals.mapNotNull { meal ->
+                    idempotencyKeys[meal.rawEntryId]?.let { TabSchemas.mealRow(meal, it) }
+                },
+            )
+        }
+
+        if (workouts.isNotEmpty()) {
+            ensureTab(TabSchemas.WORKOUTS, TabSchemas.WORKOUTS_HEADER)
+            api.appendRows(
+                TabSchemas.WORKOUTS,
+                workouts.mapNotNull { workout ->
+                    idempotencyKeys[workout.rawEntryId]?.let { TabSchemas.workoutRow(workout, it) }
+                },
+            )
+        }
+
+        exportDailySummary(summaries)
+        exportStreaks(foodStreak, workoutStreak)
+    }
+
+    /** Upsert by date — see SheetsUpsert for why this isn't a clear-and-rewrite. */
+    fun exportDailySummary(summaries: List<DailySummary>) {
+        if (summaries.isEmpty()) return
+        val header = TabSchemas.DAILY_SUMMARY_HEADER
+        ensureTab(TabSchemas.DAILY_SUMMARY, header)
+
+        val plan = SheetsUpsert.plan(
+            header = header,
+            existing = api.readValues(TabSchemas.DAILY_SUMMARY),
+            desired = summaries.map(TabSchemas::dailySummaryRow),
+        )
+        if (plan.isEmpty) return
+
+        if (plan.headerNeedsRestore) {
+            api.writeRows(TabSchemas.DAILY_SUMMARY, listOf(header))
+        }
+        api.batchUpdate(TabSchemas.DAILY_SUMMARY, plan.updates, lastColumn(header.size))
+        api.appendRows(TabSchemas.DAILY_SUMMARY, plan.appends)
+    }
+
+    /** Always exactly two rows, so a clear + rewrite stays cheap regardless of history. */
+    fun exportStreaks(food: StreakCalculator.StreakState, workout: StreakCalculator.StreakState) {
+        ensureTab(TabSchemas.STREAKS, TabSchemas.STREAKS_HEADER)
+        api.clearTab(TabSchemas.STREAKS)
+        api.writeRows(
+            TabSchemas.STREAKS,
+            listOf(TabSchemas.STREAKS_HEADER) + TabSchemas.streakRows(food, workout),
+        )
+    }
+
+    private fun ensureTab(title: String, header: List<String>) {
+        if (title in existingTabs()) return
+        api.createTab(title)
+        api.writeRows(title, listOf(header))
+        cachedTabs = cachedTabs?.plus(title)
+    }
+
+    // One metadata read per export rather than one per tab.
+    private var cachedTabs: Set<String>? = null
+
+    private fun existingTabs(): Set<String> = cachedTabs ?: api.tabTitles().also { cachedTabs = it }
+
+    private fun lastColumn(size: Int): String = ('A' + (size - 1)).toString()
+}
