@@ -41,7 +41,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lifesync.data.EntryType
+import com.lifesync.data.Meal
 import com.lifesync.data.MealType
+import com.lifesync.data.ParseStatus
+import com.lifesync.data.Workout
 import com.lifesync.data.StreakCalculator.StreakState
 import com.lifesync.ui.theme.NocturneColors
 import java.time.Instant
@@ -54,7 +57,13 @@ data class HomeEntry(
     val type: EntryType,
     val text: String?,
     val loggedAt: Instant,
-    val synced: Boolean,
+    /** Backed up to Sheets. The raw row is exported before parsing, so this
+     *  can be true while the entry is still PENDING — that's the point. */
+    val backedUp: Boolean,
+    val parseStatus: ParseStatus,
+    val parseError: String? = null,
+    val meal: Meal? = null,
+    val workout: Workout? = null,
     val mealType: MealType? = null,
 )
 
@@ -68,6 +77,7 @@ fun HomeScreen(
     onOpenWorkout: () -> Unit,
     onOpenRest: () -> Unit,
     onOpenSettings: () -> Unit,
+    onRetryParse: (Long) -> Unit,
     zone: ZoneId = ZoneId.systemDefault(),
 ) {
     val dateLabel = DateTimeFormatter.ofPattern("EEE, MMM d").format(Instant.now().atZone(zone))
@@ -118,7 +128,7 @@ fun HomeScreen(
             modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 20.dp),
             verticalArrangement = Arrangement.spacedBy(9.dp),
         ) {
-            items(todaysEntries, key = { it.id }) { entry -> EntryRow(entry, zone) }
+            items(todaysEntries, key = { it.id }) { entry -> EntryRow(entry, zone, onRetryParse) }
         }
 
         Row(
@@ -167,7 +177,7 @@ private fun StreakCard(label: String, days: Int, modifier: Modifier = Modifier, 
 }
 
 @Composable
-private fun EntryRow(entry: HomeEntry, zone: ZoneId) {
+private fun EntryRow(entry: HomeEntry, zone: ZoneId, onRetryParse: (Long) -> Unit) {
     val icon = when (entry.type) {
         EntryType.FOOD -> Icons.Filled.Restaurant
         EntryType.WORKOUT -> Icons.Filled.FitnessCenter
@@ -180,10 +190,14 @@ private fun EntryRow(entry: HomeEntry, zone: ZoneId) {
     }
     val time = DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).format(entry.loggedAt.atZone(zone))
 
+    val status = EntryDisplay.status(entry.type, entry.parseStatus, entry.meal, entry.workout)
+    val retryable = status is EntryDisplay.Status.Failed
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .background(NocturneColors.Surface, RoundedCornerShape(8.dp))
+            .let { if (retryable) it.clickable { onRetryParse(entry.id) } else it }
             .padding(13.dp, 11.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -203,11 +217,33 @@ private fun EntryRow(entry: HomeEntry, zone: ZoneId) {
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            when (status) {
+                is EntryDisplay.Status.Macros -> Text(
+                    status.text,
+                    fontSize = 12.sp,
+                    color = NocturneColors.Accent300,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                EntryDisplay.Status.Pending -> Text(
+                    "Parsing…",
+                    fontSize = 11.sp,
+                    color = NocturneColors.Neutral600,
+                )
+                EntryDisplay.Status.Failed -> Text(
+                    "Couldn't parse · Tap to retry",
+                    fontSize = 11.sp,
+                    color = NocturneColors.Warning,
+                )
+                null -> Unit
+            }
         }
+        // Backed up to the Sheets copy — the only thing that survives a lost
+        // phone, so it's worth its own indicator independent of parse state.
         Box(
             modifier = Modifier
                 .size(9.dp)
-                .background(if (entry.synced) NocturneColors.Accent500 else Color.Transparent, CircleShape),
+                .background(if (entry.backedUp) NocturneColors.Accent500 else Color.Transparent, CircleShape),
         )
     }
 }

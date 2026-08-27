@@ -25,4 +25,9 @@ object NocturneColors {
     val Neutral700 = Color(0xFF595D6C)
     val Neutral800 = Color(0xFF3F424D)
     val Neutral900 = Color(0xFF292B31)
+
+    // Not from Nocturne — the design system has no error/warning role, and a
+    // failed parse needs to read as different from ordinary muted text.
+    // Chosen to sit alongside the accent hues rather than clash with them.
+    val Warning = Color(0xFFE0A08A)
 }

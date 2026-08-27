@@ -85,6 +85,11 @@ class MainActivity : ComponentActivity() {
         setContent {
             var screen by remember { mutableStateOf(screenFor(intent)) }
             val entries by db.rawEntryDao().observeAll().collectAsState(initial = emptyList())
+            // Macros land asynchronously — ReconcileWorker writes these rows
+            // minutes or hours after the entry, and Room's Flow repaints the
+            // screen when it happens, with no polling or manual refresh.
+            val meals by db.mealDao().observeAll().collectAsState(initial = emptyList())
+            val workouts by db.workoutDao().observeAll().collectAsState(initial = emptyList())
             var toastMessage by remember { mutableStateOf<String?>(null) }
 
             LaunchedEffect(toastMessage) {
@@ -127,7 +132,20 @@ class MainActivity : ComponentActivity() {
                                 val todaysEntries = entries
                                     .filter { it.loggedAt.atZone(zone).toLocalDate() == today }
                                     .sortedBy { it.loggedAt }
-                                    .map { HomeEntry(it.id, it.entryType, it.rawText, it.loggedAt, it.synced, it.mealType) }
+                                    .map { entry ->
+                                        HomeEntry(
+                                            id = entry.id,
+                                            type = entry.entryType,
+                                            text = entry.rawText,
+                                            loggedAt = entry.loggedAt,
+                                            backedUp = entry.rawExportedAt != null,
+                                            parseStatus = entry.parseStatus,
+                                            parseError = entry.parseError,
+                                            meal = meals.firstOrNull { it.rawEntryId == entry.id },
+                                            workout = workouts.firstOrNull { it.rawEntryId == entry.id },
+                                            mealType = entry.mealType,
+                                        )
+                                    }
 
                                 HomeScreen(
                                     todaysEntries = todaysEntries,
@@ -138,6 +156,13 @@ class MainActivity : ComponentActivity() {
                                     onOpenWorkout = { screen = Screen.Log(EntryType.WORKOUT) },
                                     onOpenRest = { screen = Screen.Rest },
                                     onOpenSettings = { screen = Screen.Settings },
+                                    onRetryParse = { entryId ->
+                                        lifecycleScope.launch {
+                                            db.rawEntryDao().markPendingForRetry(entryId)
+                                            ReconcileScheduler.enqueueImmediate(applicationContext)
+                                            toastMessage = "Retrying…"
+                                        }
+                                    },
                                     zone = zone,
                                 )
                             }
