@@ -44,7 +44,6 @@ import com.lifesync.data.EntryType
 import com.lifesync.data.Meal
 import com.lifesync.data.MealType
 import com.lifesync.data.ParseStatus
-import com.lifesync.data.Workout
 import com.lifesync.data.StreakCalculator.StreakState
 import com.lifesync.ui.theme.NocturneColors
 import java.time.Instant
@@ -63,7 +62,6 @@ data class HomeEntry(
     val parseStatus: ParseStatus,
     val parseError: String? = null,
     val meal: Meal? = null,
-    val workout: Workout? = null,
     val mealType: MealType? = null,
 )
 
@@ -190,7 +188,7 @@ private fun EntryRow(entry: HomeEntry, zone: ZoneId, onRetryParse: (Long) -> Uni
     }
     val time = DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).format(entry.loggedAt.atZone(zone))
 
-    val status = EntryDisplay.status(entry.type, entry.parseStatus, entry.meal, entry.workout)
+    val status = EntryDisplay.status(entry.type, entry.parseStatus, entry.meal)
     val retryable = status is EntryDisplay.Status.Failed
 
     Row(

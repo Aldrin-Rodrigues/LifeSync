@@ -73,25 +73,14 @@ class GeminiExtractor(
         }
     }
 
-    fun extractWorkout(rawText: String): ExtractedWorkout {
-        val json = generate(rawText, WORKOUT_SYSTEM_PROMPT, ExtractionSchema.WORKOUT)
-        return try {
-            ExtractedWorkout(
-                exercise = json.getString("exercise"),
-                sets = json.getInt("sets"),
-                reps = json.getInt("reps"),
-                weightKg = json.getDouble("weight_kg"),
-                durationMin = json.getDouble("duration_min"),
-            )
-        } catch (e: JSONException) {
-            throw ExtractionError("Model output failed schema validation: ${e.message}", json.toString(), e)
-        }
-    }
-
-    /** Dispatch by entry type. REST entries have nothing to extract and are rejected. */
+    /**
+     * Dispatch by entry type. Food is the only extractable type: workouts are
+     * entered directly as routines and sets and never reach this class
+     * (architecture.md §2.7), and rest days have nothing to extract.
+     */
     fun extract(rawText: String, entryType: EntryType): Any = when (entryType) {
         EntryType.FOOD -> extractMeal(rawText)
-        EntryType.WORKOUT -> extractWorkout(rawText)
+        EntryType.WORKOUT -> throw ExtractionError("Workouts are not extracted")
         EntryType.REST -> throw ExtractionError("Rest entries have nothing to extract")
     }
 

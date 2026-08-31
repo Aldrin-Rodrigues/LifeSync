@@ -8,12 +8,3 @@ data class ExtractedMeal(
     val carbsG: Double,
     val fatG: Double,
 )
-
-/** Validated shape of a model response for a workout entry. Mirrors the `workouts` columns. */
-data class ExtractedWorkout(
-    val exercise: String,
-    val sets: Int,
-    val reps: Int,
-    val weightKg: Double,
-    val durationMin: Double,
-)

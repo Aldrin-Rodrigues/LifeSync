@@ -4,7 +4,6 @@ import com.lifesync.data.DailySummary
 import com.lifesync.data.Meal
 import com.lifesync.data.RawEntry
 import com.lifesync.data.StreakCalculator
-import com.lifesync.data.Workout
 import java.time.Instant
 
 /**
@@ -21,7 +20,6 @@ internal object TabSchemas {
 
     const val RAW_ENTRIES = "Raw Entries"
     const val MEALS = "Meals"
-    const val WORKOUTS = "Workouts"
     // Deliberately not "Daily Summary"/"Streaks": those tabs already exist in
     // the spreadsheet, written by the laptop exporter, and the app's Streaks
     // schema differs (no consecutive_gap_days, which is derived now). Distinct
@@ -38,9 +36,6 @@ internal object TabSchemas {
     )
     val MEALS_HEADER = listOf(
         "idempotency_key", "description", "calories", "protein_g", "carbs_g", "fat_g", "logged_at",
-    )
-    val WORKOUTS_HEADER = listOf(
-        "idempotency_key", "exercise", "sets", "reps", "weight_kg", "duration_min", "logged_at",
     )
     val DAILY_SUMMARY_HEADER = listOf(
         "date", "total_calories", "total_protein_g", "workout_count",
@@ -69,16 +64,6 @@ internal object TabSchemas {
         cell(meal.carbsG),
         cell(meal.fatG),
         cell(meal.loggedAt),
-    )
-
-    fun workoutRow(workout: Workout, idempotencyKey: String) = listOf(
-        idempotencyKey,
-        workout.exercise,
-        cell(workout.sets),
-        cell(workout.reps),
-        cell(workout.weightKg),
-        cell(workout.durationMin),
-        cell(workout.loggedAt),
     )
 
     fun dailySummaryRow(summary: DailySummary) = listOf(

@@ -9,9 +9,7 @@ import com.lifesync.data.LifeSyncDatabase
 import com.lifesync.data.Meal
 import com.lifesync.data.RawEntry
 import com.lifesync.data.StreakCalculator
-import com.lifesync.data.Workout
 import com.lifesync.parse.ExtractedMeal
-import com.lifesync.parse.ExtractedWorkout
 import com.lifesync.parse.ExtractionError
 import com.lifesync.parse.GeminiExtractor
 import com.lifesync.security.CredentialStore
@@ -156,6 +154,15 @@ class ReconcileWorker internal constructor(
             return true
         }
 
+        // Workouts are entered directly as routines and sets and never reach
+        // an extractor (architecture.md §2.7). Anything arriving here is a
+        // pre-refactor row; migration 3->4 retired the rest. This returns
+        // early rather than falling through to the markParsed() below.
+        if (entry.entryType == EntryType.WORKOUT) {
+            entries.markFailed(entry.id, "Workout extraction retired")
+            return true
+        }
+
         val text = entry.rawText
         if (text.isNullOrBlank()) {
             entries.markFailed(entry.id, "Entry has no text to parse")
@@ -163,18 +170,13 @@ class ReconcileWorker internal constructor(
         }
 
         return try {
-            when (entry.entryType) {
-                EntryType.FOOD -> {
-                    // Optional: a missing or unreadable photo just means the
-                    // estimate comes from the text alone, as it always did.
-                    val photo = entry.photoUri
-                        ?.let { runCatching { android.net.Uri.parse(it) }.getOrNull() }
-                        ?.let { com.lifesync.ui.MealPhoto.read(applicationContext, it) }
-                    db.mealDao().insert(extractor.extractMeal(text, photo).toMeal(entry))
-                }
-                EntryType.WORKOUT -> db.workoutDao().insert(extractor.extractWorkout(text).toWorkout(entry))
-                EntryType.REST -> Unit
-            }
+            // Food is the only extractable type left.
+            // Photo is optional: a missing or unreadable one just means the
+            // estimate comes from the text alone, as it always did.
+            val photo = entry.photoUri
+                ?.let { runCatching { android.net.Uri.parse(it) }.getOrNull() }
+                ?.let { com.lifesync.ui.MealPhoto.read(applicationContext, it) }
+            db.mealDao().insert(extractor.extractMeal(text, photo).toMeal(entry))
             entries.markParsed(entry.id)
             true
         } catch (e: ExtractionError) {
@@ -197,12 +199,11 @@ class ReconcileWorker internal constructor(
      */
     private suspend fun exportParsed(db: LifeSyncDatabase, exporter: SheetsExport): Boolean {
         val meals = db.mealDao().getUnexported()
-        val workouts = db.workoutDao().getUnexported()
         val allEntries = db.rawEntryDao().getAll()
         if (allEntries.isEmpty()) return false
 
         val keys = db.rawEntryDao()
-            .idempotencyKeysFor((meals.map { it.rawEntryId } + workouts.map { it.rawEntryId }).distinct())
+            .idempotencyKeysFor(meals.map { it.rawEntryId }.distinct())
             .associate { it.id to it.idempotencyKey }
 
         var progressed = false
@@ -214,18 +215,13 @@ class ReconcileWorker internal constructor(
             progressed = true
         }
 
-        if (workouts.isNotEmpty()) {
-            exporter.exportWorkouts(workouts, keys)
-            val at = deps.now()
-            workouts.forEach { db.workoutDao().markExported(it.id, at) }
-            progressed = true
-        }
+        // Workout Sets export lands in W5.
 
         exporter.exportDailySummary(
             com.lifesync.data.DailySummaryCalculator.all(
                 allEntries,
                 db.mealDao().getAll(),
-                db.workoutDao().getAll(),
+                db.workoutSessionDao().getCompleted(),
                 deps.zone,
             ),
         )
@@ -244,15 +240,5 @@ private fun ExtractedMeal.toMeal(entry: RawEntry) = Meal(
     proteinG = proteinG,
     carbsG = carbsG,
     fatG = fatG,
-    loggedAt = entry.loggedAt,
-)
-
-private fun ExtractedWorkout.toWorkout(entry: RawEntry) = Workout(
-    rawEntryId = entry.id,
-    exercise = exercise,
-    sets = sets,
-    reps = reps,
-    weightKg = weightKg,
-    durationMin = durationMin,
     loggedAt = entry.loggedAt,
 )

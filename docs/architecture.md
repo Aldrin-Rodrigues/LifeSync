@@ -12,6 +12,11 @@ the analytics surface. No laptop, no server, no monthly bills.
 > single on-device pipeline. The superseded design is preserved in git
 > history and summarised in §8 so the reasoning isn't lost.
 
+> **Revised 2026-08-31 (§2.7, §3, §4, §5, §6).** Workouts no longer go
+> through the Gemini extraction path. They are logged as structured routines
+> and sets — a Hevy-style tracker — and the free-text workout parse path is
+> deleted, not retained. Food is unaffected. See §2.7.
+
 ---
 
 ## 1. System diagram
@@ -24,7 +29,9 @@ the analytics surface. No laptop, no server, no monthly bills.
 │  │ Room (source of truth)                │                 │
 │  │   raw_entries  ← irreplaceable input  │◄── instant local │
 │  │   meals        ← LLM output           │    write, never  │
-│  │   workouts     ← LLM output           │    blocks        │
+│  │   exercises · routines · routine_ex   │    blocks        │
+│  │   workout_sessions · session_ex · sets│                 │
+│  │                ← direct entry, no LLM │                 │
 │  └───────────────┬──────────────────────┘                  │
 │                  │                                         │
 │  ┌───────────────▼──────────────────────┐                  │
@@ -39,7 +46,8 @@ the analytics surface. No laptop, no server, no monthly bills.
 │  ┌──────────────────────────────────────┐    gated          │
 │  │ ReconcileWorker (WorkManager)         │                  │
 │  │   hourly tick + on-save               │◄── RELIABILITY   │
-│  │   pass 1: export raw   ───────────────┼──┐  LOOP: may lag │
+│  │   pass 0: close stale sessions        │  │  LOOP: may lag │
+│  │   pass 1: export raw   ───────────────┼──┐                │
 │  │   pass 2: parse pending ──────────────┼┐ │                │
 │  │   pass 3: export parsed ──────────────┼┼─┤                │
 │  └──────────────────────────────────────┘│ │                │
@@ -254,7 +262,15 @@ token it replaces.
 #### Exporter-owned tabs vs. your analytics tabs
 
 Five tabs are written by the exporter and **must never be hand-edited**:
-**Raw Entries**, **Meals**, **Workouts**, **Daily Totals**, **Streak State**.
+**Raw Entries**, **Meals**, **Workout Sets**, **Daily Totals**,
+**Streak State**.
+
+**Workout Sets** replaces the old **Workouts** tab (2026-08-31). The old tab
+held one row per Gemini-parsed workout (`exercise, sets, reps, weight_kg,
+duration_min`); the structured tracker records weight and reps *per set*,
+which that shape cannot express without losing data or silently redefining
+`weight_kg` under an unchanged header. Both the `workouts` table and the
+`Workouts` tab are deleted — see §2.7.
 
 The last two are deliberately *not* named "Daily Summary" and "Streaks":
 those already exist in the spreadsheet, written by the laptop exporter, and
@@ -286,6 +302,99 @@ not trivial code — it upserts by date to keep write volume flat, and carries
 two hard-won fixes in its comments (the `[[]]`-vs-`[]` empty-tab check, and
 header restoration that prevents a date row being appended twice). Port that
 logic to Kotlin deliberately, comments included.
+
+---
+
+### 2.7 Workouts — structured tracker, not extraction (2026-08-31)
+
+Workouts were the weakest fit for the parse pipeline. A food log is genuinely
+unstructured ("two eggs and toast") and needs a model to turn it into macros.
+A workout is not: it is a routine, an ordered list of exercises, and a grid of
+weight × reps. Sending "bench 5x5 at 80" to Gemini to recover a structure the
+user could have entered directly spends a network round-trip, a free-tier
+quota unit, and a failure mode to reconstruct data that was never lost.
+
+So the Workout surface becomes a direct-entry tracker modelled on Hevy:
+a library of exercises, saved routines, and an active session that records a
+row per completed set. **Nothing about this path touches the network**, which
+makes it a pure member of the feedback loop (§4) rather than a straddler.
+
+**The Gemini workout path is deleted, not retained.** This is a deliberate
+departure from the §5 posture of keeping unused fallbacks (the Python tree,
+the Postgres data). Those were kept because the on-device pipeline was
+unproven and reverting was plausible. This is different: the structured
+tracker is strictly more capable than free-text extraction for this data
+type, so there is no scenario in which the extraction path is the thing we
+want back. Deleted with it: `GeminiExtractor.extractWorkout`, the workout
+prompt and JSON schema, `ExtractedWorkout`, the `workouts` table and its
+`Workout`/`WorkoutDao` types, and the workout branch of `ReconcileWorker`.
+
+**What is lost, knowingly.** Dropping the `workouts` table *and* the
+`Workouts` tab destroys the only structured record of every workout logged
+during the Gemini era. That was weighed and accepted: the data is a few weeks
+of low-value extraction output, the free-text originals survive in
+`raw_entries` (both on-device and in the backup), and carrying a dead table
+plus a dead tab forward complicates every future migration and restore. The
+tab is removed by hand, once — the exporter never deletes sheets.
+
+**`EntryType.WORKOUT` survives.** It is the streak's carrier and has nothing
+to do with extraction.
+
+#### Why sessions still write a `raw_entries` row
+
+The workout streak, the Glance widget, `workout_streak_day`, and the
+`Streak State` tab all derive from `raw_entries` filtered on
+`EntryType.WORKOUT`/`REST`. A tracker that wrote only to its own tables would
+leave every one of those reading zero on days the user actually trained.
+
+Two options were weighed: teach `StreakCalculator` a second input source, or
+have a session also write a `raw_entries` row. The row wins — the streak
+logic, the widget, and both derived tabs stay untouched, and `raw_entries`
+remains the single restore-authoritative table for streaks.
+
+The row is written **at session start**, so streak credit is earned by
+starting a workout, not by finishing one. It carries:
+
+- `entryType = WORKOUT`
+- `parseStatus = PARSED` at insert — *not* `PENDING`. `getPending()` selects
+  `WHERE parseStatus = 'pending'`, so an already-`PARSED` row is invisible to
+  the parse pass with no change to `ReconcileWorker` and no new `EntryType`.
+  `PARSED` here means "nothing outstanding", exactly as it already does for
+  `REST`. Without this the row would reach `parse()`, find no text, and be
+  marked `FAILED` — a permanent red entry on the Home screen for every
+  workout.
+- `rawText` = a placeholder at start, rewritten to a real summary
+  ("Push Day — 5 exercises, 18 sets") when the session ends.
+
+**Export is gated on `endedAt IS NOT NULL`.** `getUnexportedRaw()` excludes
+rows owned by an open session, so the row is mutated strictly *before* its
+first export, never after. The `Raw Entries` tab stays honestly append-only:
+it only ever sees the final summary. This is the one place the export path is
+coupled to the workout tables — the parse path stays entirely ignorant of
+them.
+
+#### Abandoned sessions
+
+A session left open holds streak credit for a workout that may not have
+happened, and blocks its own `raw_entries` row from ever exporting. Open
+sessions therefore **auto-close at local midnight**, keeping whatever sets
+were logged.
+
+`endedAt` is set to **local midnight at the end of `startedAt`'s calendar
+day**, never to `Instant.now()` when the closer happens to run. A session
+started Monday and closed by a worker firing Tuesday morning must not land
+its summary row on Tuesday in `Daily Totals`. Deriving the value from
+`startedAt` makes the close deterministic and re-runnable — the same property
+that makes the rest of the reconciler safe.
+
+Two closers, both cheap:
+- A pass in `ReconcileWorker`, running **before** the export pass, so an open
+  session can never be observed mid-close by the gate it feeds. The worker is
+  already hourly and already idempotent; an `AlarmManager` alarm would add a
+  second scheduled component and, if missed, would leave the session open
+  forever.
+- A lazy close on app open, so a day-old session is never *presented* as
+  active while waiting for the next hourly tick.
 
 ---
 
@@ -321,24 +430,108 @@ data class Meal(
   val exportedAt: Instant? = null,  // reconcile pass 3 watermark
 )
 
-@Entity(tableName = "workouts")
-data class Workout(
+// ── Workout tracker (2026-08-31). Direct entry, no LLM. ──────────────
+
+// STORED — seeded starter library, user-extensible.
+@Entity(tableName = "exercises")
+data class Exercise(
   @PrimaryKey(autoGenerate = true) val id: Long = 0,
-  val rawEntryId: Long,
-  val exercise: String,
-  val sets: Int,
+  val name: String,
+  val muscleGroup: MuscleGroup,  // enum: chest|back|legs|shoulders|arms
+  val isSeeded: Boolean,     // seeded rows are not user-deletable
+)
+
+// STORED — user-authored templates.
+@Entity(tableName = "routines")
+data class Routine(
+  @PrimaryKey(autoGenerate = true) val id: Long = 0,
+  val name: String,
+  val sortOrder: Int,
+  val createdAt: Instant,
+)
+
+@Entity(tableName = "routine_exercises")
+data class RoutineExercise(
+  @PrimaryKey(autoGenerate = true) val id: Long = 0,
+  val routineId: Long,
+  val exerciseId: Long,
+  val orderInRoutine: Int,
+  val targetSets: Int,
+  val restSeconds: Int,
+)
+
+// STORED — one per workout performed.
+@Entity(tableName = "workout_sessions")
+data class WorkoutSession(
+  @PrimaryKey(autoGenerate = true) val id: Long = 0,
+  val routineId: Long?,      // NULL for an empty workout
+  val rawEntryId: Long,      // the streak-carrying raw_entries row (§2.7)
+  val startedAt: Instant,
+  val endedAt: Instant? = null,   // NULL = active; gates export
+  val exportedAt: Instant? = null, // session-level watermark
+)
+
+// STORED — the session's own snapshot of what it contains.
+@Entity(tableName = "session_exercises")
+data class SessionExercise(
+  @PrimaryKey(autoGenerate = true) val id: Long = 0,
+  val sessionId: Long,
+  val exerciseId: Long,
+  val orderInSession: Int,
+  val targetSets: Int,
+  val restSeconds: Int,
+)
+
+// STORED — one row per COMPLETED set. Deleted on uncheck.
+@Entity(
+  tableName = "set_entries",
+  indices = [Index(value = ["sessionExerciseId", "setNumber"], unique = true)],
+)
+data class SetEntry(
+  @PrimaryKey(autoGenerate = true) val id: Long = 0,
+  val sessionExerciseId: Long,
+  val setNumber: Int,
+  val weightKg: Double?,     // NULL = bodyweight, distinct from 0.0
   val reps: Int,
-  val weightKg: Double,
-  val durationMin: Double,
-  val loggedAt: Instant,
-  val exportedAt: Instant? = null,
+  val completedAt: Instant,
 )
 ```
+
+**Why `session_exercises` exists**, given `routine_exercises` already does:
+
+- An empty workout has no routine, so its exercise list has nowhere else to
+  live. Deriving it from `set_entries` would mean an exercise added but not
+  yet performed exists only in memory — and Room is the only state (§5).
+- It snapshots the routine at start. Editing "Push Day" next week must not
+  retroactively change what last Tuesday's session claims you did.
+- Routine-backed and empty sessions become one code path, not two.
+- `set_entries` keys on `sessionExerciseId`, not `exerciseId`, so the same
+  exercise twice in one session is two rows rather than one collapsed set
+  list. The unique index on `(sessionExerciseId, setNumber)` makes a
+  double-tap or a retry incapable of creating a phantom set.
+
+**Foreign-key posture.** Deleting a routine sets `workout_sessions.routineId`
+to NULL rather than cascading — history outlives the template it came from.
+Deleting an exercise that a routine or a session references is RESTRICTed;
+seeded rows can't be deleted at all, since the seed would simply rewrite them.
+`session_exercises` and `set_entries` cascade from their session, which is what
+makes discarding an active session a clean single delete.
+
+**`weightKg` is nullable, `reps` is not.** NULL means "bodyweight" — a real
+distinction from `0.0`, which means "I forgot to type it". A flag on
+`Exercise` was rejected: weighted pull-ups and assisted dips are the same
+exercise with a weight, which a per-exercise flag cannot express.
+
+**v1 is rep-based only.** Planks, running, and cycling do not fit
+set/weight/reps and are deliberately excluded from the seed library — see §6.
 
 **Not tables — derived on read:**
 
 - `dailySummary(date)` — `SUM(calories)`, `SUM(protein_g)`,
-  `COUNT(workouts)`, `rest_day`, `food_streak_day`, `workout_streak_day`.
+  `COUNT(workout_sessions)`, `rest_day`, `food_streak_day`,
+  `workout_streak_day`. `workout_count` counts **completed sessions**, which
+  preserves the column's prior meaning (one workout log produced one row),
+  so historical values in the tab stay comparable.
   Streak-day flags derive from `raw_entries` (an entry was *logged*), not
   from `meals`/`workouts` (which exist only on a successful parse) — a day
   whose parse failed is still a streak day.
@@ -361,19 +554,43 @@ streak/widget recompute from history → `ReconcileWorker` enqueued.
 The user never waits on Gemini. An unparsed entry is a first-class citizen,
 not an error state.
 
+**Logging a workout (feedback loop — no network at any point):**
+
+Start routine / start empty workout → insert `WorkoutSession` +
+`SessionExercise` rows + the `raw_entries` row (`PARSED`, §2.7) → streak and
+widget recompute immediately → check a set → `SetEntry` written *at that
+instant* → uncheck deletes it → finish → `endedAt` set, `rawText` rewritten
+to the summary, session becomes eligible for export.
+
+Sets are persisted on check rather than held in memory and flushed on finish.
+That is what makes `recreate()`, rotation, and process death cost at most one
+un-checked text field — the same exposure the food log already accepts — and
+it is why the workout screens need no ViewModel and no navigation library
+(§5).
+
 **Reconcile (reliability loop — asynchronous, may lag):**
 
 One idempotent `ReconcileWorker`, enqueued on every save and on an **hourly**
-periodic tick, running three convergent passes **in this order**:
+periodic tick, running four convergent passes **in this order**:
 
+0. **Close stale sessions.** Any `WorkoutSession` with `endedAt IS NULL`
+   whose `startedAt` is not today gets `endedAt` = local midnight ending its
+   start day (§2.7). Runs before export so the gate below never observes a
+   session mid-close.
 1. **Export raw.** Push any `raw_entries` with `rawExportedAt IS NULL` to the
-   `raw_entries` tab.
+   `Raw Entries` tab — **excluding** rows owned by a session that is still
+   open, so a summary is never exported before it is written (§2.7).
 2. **Parse.** For each row still `PENDING`, call Gemini with the ported
    prompt + JSON schema. On success write `meals`/`workouts` and set
    `PARSED`, clearing `parseError`. On failure set `FAILED` + `parseError`;
    the row stays queryable and retriable and is picked up by the next run.
-3. **Export parsed.** Push any `meals`/`workouts` with `exportedAt IS NULL`,
-   plus recomputed `daily_summary` and `streaks` rows.
+3. **Export parsed.** Push any `meals` with `exportedAt IS NULL`; push each
+   closed `WorkoutSession` with `exportedAt IS NULL` as a batch of its
+   `set_entries` rows to `Workout Sets`, then stamp the session. The
+   watermark is session-level because the session is guaranteed closed and
+   therefore immutable by export time — a partially written batch just
+   re-exports whole, which the idempotency key makes a safe no-op. Then push
+   recomputed `daily_summary` and `streaks` rows.
 
 **Why a reconciler and not a chain.** A chain fails as a unit and needs
 orchestration; a reconciler converges. Network loss mid-run, a reboot, a
@@ -397,7 +614,11 @@ Entries need visible `PENDING` / `PARSED` / `FAILED` states and a place to
 display calories and protein. `FAILED` becomes something the user can see and
 retap, rather than a row discoverable only by querying Postgres by hand.
 
-**Streak logic (unchanged):**
+**Streak logic (unchanged — deliberately):**
+
+Preserving it untouched is the entire reason a session writes a `raw_entries`
+row (§2.7). Streak credit lands when a session *starts*.
+
 - *Food streak:* any food entry logged that calendar day.
 - *Workout streak:* a workout log OR an explicit rest-day log both count and
   reset `consecutiveGapDays` to 0 without breaking the streak. A day with
@@ -406,7 +627,9 @@ retap, rather than a row discoverable only by querying Postgres by hand.
 
 ---
 
-## 5. Decisions locked (grilled 2026-08-27)
+## 5. Decisions locked
+
+### On-device pipeline (grilled 2026-08-27)
 
 - **Topology.** The laptop is removed entirely — no Postgres, no FastAPI, no
   Tailscale, no Funnel, no launchd. The phone is the source of truth. This
@@ -473,6 +696,52 @@ retap, rather than a row discoverable only by querying Postgres by hand.
   set on every extraction attempt. A failed parse stays queryable and
   retriable. It is now also *visible*, which is strictly better.
 
+### Workout tracker (grilled 2026-08-31)
+
+- **Workouts leave the extraction path entirely**, and that path is deleted
+  rather than retained as a fallback (§2.7). The `workouts` table and the
+  `Workouts` tab go with it — an accepted, irreversible loss of Gemini-era
+  workout history, mitigated by the free-text originals surviving in
+  `raw_entries`.
+
+- **A session writes a `raw_entries` row at start**, `entryType = WORKOUT`,
+  `parseStatus = PARSED`. Streak credit is earned by starting. This keeps
+  `StreakCalculator`, the widget, and both derived tabs unchanged.
+
+- **Export is gated on `endedAt`, so the summary is written before first
+  export.** `Raw Entries` stays append-only in practice, not just in
+  intention. The cost — accepted — is that the *export* path now knows about
+  the workout tables. The *parse* path still does not.
+
+- **Open sessions auto-close at local midnight**, `endedAt` derived from
+  `startedAt`, in a `ReconcileWorker` pass plus a lazy close on app open.
+
+- **Room is the only state; sets persist on check.** No ViewModel, no
+  navigation library, no `Screen` back stack beyond the existing sealed-class
+  pattern. The workout screens read like the rest of the app. The accepted
+  cost is a hand-written `BackHandler` per screen.
+
+- **Workout is a screen, not a bottom-nav tab.** `Screen.WorkoutHome`,
+  reached from a Home button, exactly as `Rest` and `Settings` are. A bottom
+  bar would be new chrome for every existing screen.
+
+- **`session_exercises` is a real table, not a derivation.** Sessions
+  snapshot their contents so routine edits are not retroactive, and so empty
+  workouts have somewhere to hold an exercise before its first set.
+
+- **The exercise library is seeded from one shared function called by both
+  `MIGRATION_3_4` and `Callback.onCreate`.** `onCreate` alone would leave the
+  library empty on the one device that already has a v3 database; a
+  prepackaged DB cannot be applied to an existing one at all. Seeded rows are
+  not user-deletable — a delete would be silently undone by the next
+  migration or reinstall. `iconRes` is dropped for v1: `R.drawable` ids are
+  not stable across builds and must never be persisted.
+
+- **No delete for exported sessions in v1.** Discarding an *active* session
+  is supported and cascades cleanly (nothing is exported yet). Deleting a
+  closed one runs straight into the open question in §6 about what a delete
+  means for rows already in Sheets, and that question is not resolved here.
+
 - **Network and privacy posture.** Stated honestly: this design sends every
   logged meal and workout — and any photo taken — to Google, and stores the
   complete history on Google's servers. "Local-first, no cloud broker" is no
@@ -490,7 +759,17 @@ retap, rather than a row discoverable only by querying Postgres by hand.
   exposure until it's done (§2.2).
 - Edit/delete path for logged entries. Now cheap thanks to derived state
   (§2.5), but still undefined — in particular what a delete means for rows
-  already exported to Sheets.
+  already exported to Sheets. The workout tracker sharpens this rather than
+  answering it: discarding an *active* session is clean, but a closed session
+  is unreachable in v1 (§5).
+- **Time-based and cardio exercises.** v1 is rep-based only (§3). Planks,
+  running, and cycling need a nullable `reps`, a duration column, and a
+  per-exercise mode every screen must branch on. Deferred deliberately, not
+  overlooked.
+- **Rest timer behaviour.** `restSeconds` is stored per exercise, but whether
+  it runs as a foreground countdown, fires a notification, or is purely
+  advisory is undecided — a countdown that survives backgrounding is a
+  materially bigger feature than a number in a table.
 - Restore procedure. The backup exists; the *restore* has never been
   exercised. An untested restore is a hypothesis, not a backup.
 - Photo handling: retention on-device, and whether an unparsed photo entry
@@ -513,7 +792,11 @@ retap, rather than a row discoverable only by querying Postgres by hand.
    `StreakCalculator`.
 7. UI — pending/parsed/failed states, macro display, failed-parse retap.
 8. Optional meal photos (multimodal request path).
-9. *(Deferred, not scheduled.)* Retire the old stack. The Python tree and the
+9. **Workout tracker** (2026-08-31, §2.7) — schema v4 + seed, then Workout
+   home and routine builder, then the active-session screen. Delete the
+   workout extraction path in the same migration. Sequenced last because it
+   depends on the reconciler and the exporter already being stable.
+10. *(Deferred, not scheduled.)* Retire the old stack. The Python tree and the
    Postgres data are **kept** until the on-device pipeline has been running
    long enough to trust — deletion buys nothing and forecloses a fallback.
 

@@ -89,7 +89,6 @@ class MainActivity : ComponentActivity() {
             // minutes or hours after the entry, and Room's Flow repaints the
             // screen when it happens, with no polling or manual refresh.
             val meals by db.mealDao().observeAll().collectAsState(initial = emptyList())
-            val workouts by db.workoutDao().observeAll().collectAsState(initial = emptyList())
             var toastMessage by remember { mutableStateOf<String?>(null) }
 
             LaunchedEffect(toastMessage) {
@@ -144,7 +143,6 @@ class MainActivity : ComponentActivity() {
                                             parseStatus = entry.parseStatus,
                                             parseError = entry.parseError,
                                             meal = meals.firstOrNull { it.rawEntryId == entry.id },
-                                            workout = workouts.firstOrNull { it.rawEntryId == entry.id },
                                             mealType = entry.mealType,
                                         )
                                     }

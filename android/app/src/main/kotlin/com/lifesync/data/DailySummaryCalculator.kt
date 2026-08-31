@@ -18,15 +18,15 @@ object DailySummaryCalculator {
     fun all(
         entries: List<RawEntry>,
         meals: List<Meal>,
-        workouts: List<Workout>,
+        sessions: List<WorkoutSession>,
         zone: ZoneId = ZoneId.systemDefault(),
     ): List<DailySummary> {
         val entriesByDate = entries.groupBy { it.loggedAt.toLocalDate(zone) }
         val mealsByDate = meals.groupBy { it.loggedAt.toLocalDate(zone) }
-        val workoutsByDate = workouts.groupBy { it.loggedAt.toLocalDate(zone) }
+        val sessionsByDate = sessions.groupBy { it.startedAt.toLocalDate(zone) }
 
         return entriesByDate.keys.sorted().map { date ->
-            summarize(date, entriesByDate[date].orEmpty(), mealsByDate[date].orEmpty(), workoutsByDate[date].orEmpty())
+            summarize(date, entriesByDate[date].orEmpty(), mealsByDate[date].orEmpty(), sessionsByDate[date].orEmpty())
         }
     }
 
@@ -35,25 +35,28 @@ object DailySummaryCalculator {
         date: LocalDate,
         entries: List<RawEntry>,
         meals: List<Meal>,
-        workouts: List<Workout>,
+        sessions: List<WorkoutSession>,
         zone: ZoneId = ZoneId.systemDefault(),
     ): DailySummary = summarize(
         date,
         entries.filter { it.loggedAt.toLocalDate(zone) == date },
         meals.filter { it.loggedAt.toLocalDate(zone) == date },
-        workouts.filter { it.loggedAt.toLocalDate(zone) == date },
+        sessions.filter { it.startedAt.toLocalDate(zone) == date },
     )
 
     private fun summarize(
         date: LocalDate,
         entries: List<RawEntry>,
         meals: List<Meal>,
-        workouts: List<Workout>,
+        sessions: List<WorkoutSession>,
     ) = DailySummary(
         date = date,
         totalCalories = meals.sumOf { it.calories },
         totalProteinG = meals.sumOf { it.proteinG },
-        workoutCount = workouts.size,
+        // Completed sessions only, bucketed by startedAt — the same day the
+        // streak-carrying raw_entries row was written (architecture.md §2.7).
+        // Preserves the column's prior meaning: one workout logged, one count.
+        workoutCount = sessions.size,
         restDay = entries.any { it.entryType == EntryType.REST },
         foodStreakDay = entries.any { it.entryType == EntryType.FOOD },
         workoutStreakDay = entries.any {

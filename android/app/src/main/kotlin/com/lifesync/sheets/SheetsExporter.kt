@@ -4,7 +4,6 @@ import com.lifesync.data.DailySummary
 import com.lifesync.data.Meal
 import com.lifesync.data.RawEntry
 import com.lifesync.data.StreakCalculator
-import com.lifesync.data.Workout
 
 /**
  * Writes the five exporter-owned tabs (architecture.md §2.6).
@@ -42,17 +41,6 @@ internal class SheetsExporter(private val api: SheetsApi) : SheetsExport {
             TabSchemas.MEALS,
             meals.mapNotNull { meal ->
                 idempotencyKeys[meal.rawEntryId]?.let { TabSchemas.mealRow(meal, it) }
-            },
-        )
-    }
-
-    override fun exportWorkouts(workouts: List<Workout>, idempotencyKeys: Map<Long, String>) {
-        if (workouts.isEmpty()) return
-        ensureTab(TabSchemas.WORKOUTS, TabSchemas.WORKOUTS_HEADER)
-        api.appendRows(
-            TabSchemas.WORKOUTS,
-            workouts.mapNotNull { workout ->
-                idempotencyKeys[workout.rawEntryId]?.let { TabSchemas.workoutRow(workout, it) }
             },
         )
     }

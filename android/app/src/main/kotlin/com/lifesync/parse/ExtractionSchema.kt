@@ -24,15 +24,6 @@ internal object ExtractionSchema {
             "fat_g" to "NUMBER",
         )
 
-    val WORKOUT: JSONObject
-        get() = schema(
-            "exercise" to "STRING",
-            "sets" to "INTEGER",
-            "reps" to "INTEGER",
-            "weight_kg" to "NUMBER",
-            "duration_min" to "NUMBER",
-        )
-
     /** All fields are required — see the prompts' "rather than leaving a field blank". */
     private fun schema(vararg fields: Pair<String, String>): JSONObject {
         val properties = JSONObject()

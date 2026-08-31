@@ -37,13 +37,6 @@ class GeminiExtractorLiveTest {
         "dal, rice and a bit of curd",
     )
 
-    private val workoutLogs = listOf(
-        "3x8 squats at 80kg",
-        "ran 5k, took about 28 minutes",
-        "push day - bench 4x6 at 60, some flies after",
-        "45 min easy cycling",
-    )
-
     @Test
     fun extractsPlausibleMacrosFromRealLogs() {
         assumeTrue("no geminiApiKey passed — skipping live test", apiKey.isNotBlank())
@@ -58,23 +51,6 @@ class GeminiExtractorLiveTest {
             assertTrue("negative protein for '$log'", meal.proteinG >= 0)
             assertTrue("negative carbs for '$log'", meal.carbsG >= 0)
             assertTrue("negative fat for '$log'", meal.fatG >= 0)
-        }
-    }
-
-    @Test
-    fun extractsPlausibleWorkoutsFromRealLogs() {
-        assumeTrue("no geminiApiKey passed — skipping live test", apiKey.isNotBlank())
-        val extractor = GeminiExtractor(apiKey)
-
-        for (log in workoutLogs) {
-            val workout = extractor.extractWorkout(log)
-            Log.i(TAG, "WORKOUT | $log -> $workout")
-
-            assertTrue("empty exercise for '$log'", workout.exercise.isNotBlank())
-            assertTrue("negative sets for '$log'", workout.sets >= 0)
-            assertTrue("negative reps for '$log'", workout.reps >= 0)
-            assertTrue("negative weight for '$log'", workout.weightKg >= 0)
-            assertTrue("negative duration for '$log'", workout.durationMin >= 0)
         }
     }
 }

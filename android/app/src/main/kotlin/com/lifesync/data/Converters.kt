@@ -25,6 +25,13 @@ class Converters {
         ParseStatus.entries.first { it.wireValue == value }
 
     @TypeConverter
+    fun fromMuscleGroup(value: MuscleGroup): String = value.wireValue
+
+    @TypeConverter
+    fun toMuscleGroup(value: String): MuscleGroup =
+        MuscleGroup.entries.first { it.wireValue == value }
+
+    @TypeConverter
     fun fromMealType(value: MealType?): String? = value?.wireValue
 
     @TypeConverter

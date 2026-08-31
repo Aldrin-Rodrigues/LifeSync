@@ -14,11 +14,10 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
-class MealWorkoutDaoTest {
+class MealDaoTest {
     private lateinit var db: LifeSyncDatabase
     private lateinit var entries: RawEntryDao
     private lateinit var meals: MealDao
-    private lateinit var workouts: WorkoutDao
 
     private val loggedAt: Instant = Instant.parse("2026-08-27T08:00:00Z")
 
@@ -30,7 +29,6 @@ class MealWorkoutDaoTest {
         ).build()
         entries = db.rawEntryDao()
         meals = db.mealDao()
-        workouts = db.workoutDao()
     }
 
     @After
@@ -46,17 +44,6 @@ class MealWorkoutDaoTest {
         assertEquals(320, stored.calories)
         assertEquals(18.5, stored.proteinG, 0.001)
         assertNull("a new row is unexported", stored.exportedAt)
-    }
-
-    @Test
-    fun roundTripsAWorkout() = runBlocking {
-        val entryId = insertEntry(EntryType.WORKOUT, "3x8 squats at 80kg")
-        workouts.insert(workout(entryId))
-
-        val stored = workouts.forEntry(entryId).single()
-        assertEquals("squat", stored.exercise)
-        assertEquals(3, stored.sets)
-        assertEquals(80.0, stored.weightKg, 0.001)
     }
 
     /** Reconcile pass 3 selects on this, so the watermark has to actually filter. */
@@ -92,16 +79,6 @@ class MealWorkoutDaoTest {
     }
 
     @Test
-    fun deletingAnEntryCascadesToItsWorkout() = runBlocking {
-        val entryId = insertEntry(EntryType.WORKOUT, "squats")
-        workouts.insert(workout(entryId))
-
-        entries.deleteById(entryId)
-
-        assertTrue("workout outlived its raw entry", workouts.getAll().isEmpty())
-    }
-
-    @Test
     fun newEntryStartsPendingWithNoError() = runBlocking {
         val entryId = insertEntry(EntryType.FOOD, "eggs")
 
@@ -129,16 +106,6 @@ class MealWorkoutDaoTest {
         proteinG = 18.5,
         carbsG = 26.0,
         fatG = 14.2,
-        loggedAt = loggedAt,
-    )
-
-    private fun workout(rawEntryId: Long) = Workout(
-        rawEntryId = rawEntryId,
-        exercise = "squat",
-        sets = 3,
-        reps = 8,
-        weightKg = 80.0,
-        durationMin = 0.0,
         loggedAt = loggedAt,
     )
 }

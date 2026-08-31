@@ -14,7 +14,6 @@ import com.lifesync.data.Meal
 import com.lifesync.data.ParseStatus
 import com.lifesync.data.RawEntry
 import com.lifesync.data.StreakCalculator
-import com.lifesync.data.Workout
 import com.lifesync.parse.ExtractionError
 import com.lifesync.parse.GeminiExtractor
 import com.lifesync.security.CredentialStore
@@ -56,7 +55,6 @@ class ReconcileWorkerTest {
         val exportedMealKeys = mutableListOf<String>()
         var rawExportFails = false
         var mealExportFails = false
-        var workoutExportFails = false
         var dailySummaryFails = false
     }
 
@@ -230,17 +228,22 @@ class ReconcileWorkerTest {
         assertEquals("rest days have nothing to extract", 0, gemini.requestCount)
     }
 
+    /**
+     * Workouts left the extraction path (architecture.md §2.7). A workout row
+     * that somehow reaches the parse pass must fail with a reason rather than
+     * fall through a `when` that no longer handles it — and must never call
+     * Gemini.
+     */
     @Test
-    fun workoutEntryProducesAWorkoutRow() = runBlocking {
+    fun workoutEntryIsNotExtracted() = runBlocking {
         insert(EntryType.WORKOUT, "3x8 squats at 80kg")
-        gemini.enqueue(workoutResponse())
 
         runWorker()
 
-        val workout = db.workoutDao().getAll().single()
-        assertEquals("squat", workout.exercise)
-        assertEquals(3, workout.sets)
-        assertEquals(80.0, workout.weightKg, 0.001)
+        val entry = entries.getAll().single()
+        assertEquals(ParseStatus.FAILED, entry.parseStatus)
+        assertEquals("Workout extraction retired", entry.parseError)
+        assertEquals("workouts must not reach Gemini", 0, gemini.requestCount)
     }
 
     /** A previously failed row is retried and its stale error cleared. */
@@ -309,10 +312,6 @@ class ReconcileWorkerTest {
         """{"description":"2 eggs and toast","calories":320,"protein_g":18.5,"carbs_g":26,"fat_g":14.2}""",
     )
 
-    private fun workoutResponse() = candidate(
-        """{"exercise":"squat","sets":3,"reps":8,"weight_kg":80,"duration_min":0}""",
-    )
-
     private fun candidate(text: String) = MockResponse().setBody(
         JSONObject().put(
             "candidates",
@@ -338,11 +337,6 @@ private class FakeExporter(private val recorder: ReconcileWorkerTest.CallRecorde
         recorder.calls += "exportMeals"
         recorder.exportedMealKeys += meals.mapNotNull { idempotencyKeys[it.rawEntryId] }
         if (recorder.mealExportFails) throw SheetsAuthError("meals export unavailable")
-    }
-
-    override fun exportWorkouts(workouts: List<Workout>, idempotencyKeys: Map<Long, String>) {
-        recorder.calls += "exportWorkouts"
-        if (recorder.workoutExportFails) throw SheetsAuthError("workouts export unavailable")
     }
 
     override fun exportDailySummary(summaries: List<DailySummary>) {

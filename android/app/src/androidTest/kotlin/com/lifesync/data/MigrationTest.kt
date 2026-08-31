@@ -6,9 +6,12 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.lifesync.data.LifeSyncDatabase.Companion.MIGRATION_1_2
 import com.lifesync.data.LifeSyncDatabase.Companion.MIGRATION_2_3
+import com.lifesync.data.LifeSyncDatabase.Companion.MIGRATION_3_4
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertEquals as assertEq
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import kotlinx.coroutines.runBlocking
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -115,4 +118,138 @@ class MigrationTest {
             assertEquals("pending", cursor.getString(2))
         }
     }
+
+    // ── v3 -> v4: the workout tracker (architecture.md §2.7) ────────────────
+
+    /**
+     * The migration that matters most: it runs on a phone that already holds
+     * real data. `onCreate` never fires there, so if the seed didn't run here
+     * the exercise library would be empty on the one device in existence.
+     */
+    @Test
+    fun migrate3To4SeedsTheExerciseLibrary() {
+        helper.createDatabase(TEST_DB, 3).close()
+
+        val db = helper.runMigrationsAndValidate(TEST_DB, 4, true, MIGRATION_3_4)
+
+        db.query("SELECT COUNT(*) FROM exercises").use {
+            it.moveToFirst()
+            assertEquals(ExerciseSeed.EXERCISES.size, it.getInt(0))
+        }
+        db.query("SELECT COUNT(*) FROM exercises WHERE isSeeded = 1").use {
+            it.moveToFirst()
+            assertEquals("every seeded row must be marked as such", ExerciseSeed.EXERCISES.size, it.getInt(0))
+        }
+    }
+
+    /**
+     * Once the extractor branch is gone, getPending() would keep returning
+     * these rows to a parse() that can no longer classify them. Failed with a
+     * reason stays queryable; a row the worker silently can't handle does not.
+     */
+    @Test
+    fun migrate3To4RetiresPendingWorkoutRows() {
+        helper.createDatabase(TEST_DB, 3).use { db ->
+            db.execSQL(
+                "INSERT INTO raw_entries (idempotencyKey, entryType, rawText, loggedAt, synced, parseStatus) " +
+                    "VALUES ('w-pending', 'workout', '3x8 squats', 1756296000000, 0, 'pending')",
+            )
+            db.execSQL(
+                "INSERT INTO raw_entries (idempotencyKey, entryType, rawText, loggedAt, synced, parseStatus) " +
+                    "VALUES ('w-parsed', 'workout', 'bench 5x5', 1756296000000, 0, 'parsed')",
+            )
+            db.execSQL(
+                "INSERT INTO raw_entries (idempotencyKey, entryType, rawText, loggedAt, synced, parseStatus) " +
+                    "VALUES ('f-pending', 'food', 'dal and rice', 1756296000000, 0, 'pending')",
+            )
+        }
+
+        val db = helper.runMigrationsAndValidate(TEST_DB, 4, true, MIGRATION_3_4)
+
+        db.query("SELECT idempotencyKey, parseStatus, parseError FROM raw_entries ORDER BY id").use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            assertEquals("w-pending", cursor.getString(0))
+            assertEquals("failed", cursor.getString(1))
+            assertEquals("Workout extraction retired", cursor.getString(2))
+
+            assertTrue(cursor.moveToNext())
+            assertEquals("an already-parsed workout must not be touched", "parsed", cursor.getString(1))
+
+            assertTrue(cursor.moveToNext())
+            assertEquals("food must keep parsing", "pending", cursor.getString(1))
+            assertTrue(cursor.isNull(2))
+        }
+    }
+
+    @Test
+    fun migrate3To4DropsTheWorkoutsTable() {
+        helper.createDatabase(TEST_DB, 3).close()
+
+        val db = helper.runMigrationsAndValidate(TEST_DB, 4, true, MIGRATION_3_4)
+
+        db.query("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'workouts'").use {
+            assertEquals("the workouts table should be gone", 0, it.count)
+        }
+    }
+
+    /** raw_entries and meals are irreplaceable; the workout refactor must not touch them. */
+    @Test
+    fun migrate3To4PreservesFoodData() {
+        helper.createDatabase(TEST_DB, 3).use { db ->
+            db.execSQL(
+                "INSERT INTO raw_entries (idempotencyKey, entryType, rawText, loggedAt, synced, parseStatus) " +
+                    "VALUES ('key-1', 'food', '2 eggs and toast', 1756296000000, 1, 'parsed')",
+            )
+            db.execSQL(
+                "INSERT INTO meals (rawEntryId, description, calories, proteinG, carbsG, fatG, loggedAt) " +
+                    "VALUES (1, '2 eggs and toast', 320, 18.5, 26.0, 14.2, 1756296000000)",
+            )
+        }
+
+        val db = helper.runMigrationsAndValidate(TEST_DB, 4, true, MIGRATION_3_4)
+
+        db.query("SELECT rawText FROM raw_entries").use {
+            assertTrue(it.moveToFirst())
+            assertEquals("2 eggs and toast", it.getString(0))
+        }
+        db.query("SELECT calories FROM meals").use {
+            assertTrue(it.moveToFirst())
+            assertEquals(320, it.getInt(0))
+        }
+    }
+
+    /**
+     * The upgrade path and the fresh-install path seed from the same function,
+     * so they cannot drift — but only a test proves the callback is actually
+     * wired to it. connectedAndroidTest wipes app data, so the fresh path is
+     * the one that runs on every test device.
+     */
+    @Test
+    fun freshInstallSeedsTheSameLibraryAsTheMigration() {
+        val migrated = helper.createDatabase(TEST_DB, 3).let {
+            it.close()
+            helper.runMigrationsAndValidate(TEST_DB, 4, true, MIGRATION_3_4)
+        }
+        val fromMigration = namesIn(migrated)
+
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        context.deleteDatabase("fresh-seed-test.db")
+        // Through the production builder, so this covers the callback wiring
+        // and not just ExerciseSeed itself.
+        val fresh = LifeSyncDatabase.builder(context, "fresh-seed-test.db").build()
+        try {
+            val fromCallback = runBlocking { fresh.exerciseDao().getAll() }.map { it.name }
+            assertEq(fromMigration, fromCallback)
+        } finally {
+            fresh.close()
+            context.deleteDatabase("fresh-seed-test.db")
+        }
+    }
+
+    private fun namesIn(db: androidx.sqlite.db.SupportSQLiteDatabase): List<String> =
+        db.query("SELECT name FROM exercises ORDER BY muscleGroup, name").use { cursor ->
+            buildList {
+                while (cursor.moveToNext()) add(cursor.getString(0))
+            }
+        }
 }

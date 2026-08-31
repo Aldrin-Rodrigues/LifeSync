@@ -42,19 +42,6 @@ class GeminiExtractorTest {
     }
 
     @Test
-    fun parsesWorkoutFromCandidateText() {
-        server.enqueue(candidate("""{"exercise":"squat","sets":3,"reps":8,"weight_kg":80,"duration_min":0}"""))
-
-        val workout = extractor.extractWorkout("3x8 squats at 80kg")
-
-        assertEquals("squat", workout.exercise)
-        assertEquals(3, workout.sets)
-        assertEquals(8, workout.reps)
-        assertEquals(80.0, workout.weightKg, 0.001)
-        assertEquals(0.0, workout.durationMin, 0.001)
-    }
-
-    @Test
     fun sendsKeyAsHeaderNotQueryParam() {
         server.enqueue(candidate("""{"description":"x","calories":1,"protein_g":1,"carbs_g":1,"fat_g":1}"""))
 

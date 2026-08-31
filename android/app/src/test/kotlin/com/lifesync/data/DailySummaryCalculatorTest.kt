@@ -28,9 +28,9 @@ class DailySummaryCalculatorTest {
     @Test
     fun countsWorkouts() {
         val entries = listOf(entry(EntryType.WORKOUT, at(7)), entry(EntryType.WORKOUT, at(18)))
-        val workouts = listOf(workout(at(7)), workout(at(18)))
+        val sessions = listOf(session(at(7)), session(at(18)))
 
-        val summary = DailySummaryCalculator.forDate(day, entries, emptyList(), workouts, zone)
+        val summary = DailySummaryCalculator.forDate(day, entries, emptyList(), sessions, zone)
 
         assertEquals(2, summary.workoutCount)
     }
@@ -165,13 +165,15 @@ class DailySummaryCalculatorTest {
         loggedAt = loggedAt,
     )
 
-    private fun workout(loggedAt: Instant) = Workout(
+    /**
+     * A completed session. workout_count counts these now, bucketed by
+     * startedAt — the same day the streak-carrying raw_entries row was
+     * written (architecture.md §2.7).
+     */
+    private fun session(startedAt: Instant) = WorkoutSession(
+        routineId = null,
         rawEntryId = 1,
-        exercise = "squat",
-        sets = 3,
-        reps = 8,
-        weightKg = 80.0,
-        durationMin = 0.0,
-        loggedAt = loggedAt,
+        startedAt = startedAt,
+        endedAt = startedAt.plusSeconds(3600),
     )
 }

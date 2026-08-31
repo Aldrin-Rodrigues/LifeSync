@@ -7,7 +7,6 @@ import com.lifesync.data.Meal
 import com.lifesync.data.ParseStatus
 import com.lifesync.data.RawEntry
 import com.lifesync.data.StreakCalculator
-import com.lifesync.data.Workout
 import java.security.KeyPairGenerator
 import java.time.Instant
 import java.time.LocalDate
@@ -313,16 +312,6 @@ class SheetsExporterTest {
         proteinG = 18.5,
         carbsG = 26.0,
         fatG = 14.2,
-        loggedAt = loggedAt,
-    )
-
-    private fun workout(rawEntryId: Long) = Workout(
-        rawEntryId = rawEntryId,
-        exercise = "squat",
-        sets = 3,
-        reps = 8,
-        weightKg = 80.0,
-        durationMin = 0.0,
         loggedAt = loggedAt,
     )
 
