@@ -36,4 +36,8 @@ interface SetEntryDao {
 
     @Query("SELECT COUNT(*) FROM set_entries se JOIN session_exercises sx ON sx.id = se.sessionExerciseId WHERE sx.sessionId = :sessionId")
     suspend fun countForSession(sessionId: Long): Int
+
+    /** Drives the resume card's "N sets logged" without a manual refresh. */
+    @Query("SELECT COUNT(*) FROM set_entries se JOIN session_exercises sx ON sx.id = se.sessionExerciseId WHERE sx.sessionId = :sessionId")
+    fun observeCountForSession(sessionId: Long): Flow<Int>
 }

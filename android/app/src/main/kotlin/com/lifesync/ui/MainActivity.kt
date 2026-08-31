@@ -24,6 +24,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
+import androidx.room.withTransaction
 import com.lifesync.data.EntryType
 import com.lifesync.data.LifeSyncDatabase
 import com.lifesync.data.MealType
@@ -36,9 +37,14 @@ import com.lifesync.sync.ReconcileScheduler
 import com.lifesync.data.Routine
 import com.lifesync.data.RoutineExercise
 import com.lifesync.ui.components.Toast
+import com.lifesync.data.SessionExercise
+import com.lifesync.data.WorkoutSession
+import com.lifesync.ui.workout.ActiveSessionScreen
+import com.lifesync.ui.workout.ActiveSessionSummary
 import com.lifesync.ui.workout.BuilderExercise
 import com.lifesync.ui.workout.RoutineBuilderScreen
 import com.lifesync.ui.workout.RoutineSummary
+import com.lifesync.ui.workout.SessionExerciseUi
 import com.lifesync.ui.workout.WorkoutHomeScreen
 import com.lifesync.widget.updateStreakWidgets
 import com.lifesync.ui.theme.NocturneColors
@@ -59,6 +65,8 @@ private sealed class Screen {
 
     /** [routineId] is null for a routine being created. */
     data class RoutineBuilder(val routineId: Long?) : Screen()
+
+    data class ActiveSession(val sessionId: Long) : Screen()
 }
 
 class MainActivity : ComponentActivity() {
@@ -103,6 +111,15 @@ class MainActivity : ComponentActivity() {
             val routineExerciseNames by db.routineExerciseDao().observeExerciseNames()
                 .collectAsState(initial = emptyList())
             val exerciseLibrary by db.exerciseDao().observeAll().collectAsState(initial = emptyList())
+            // At most one workout runs at a time; if several are somehow open,
+            // the oldest is the one offered for resume.
+            val activeSessions by db.workoutSessionDao().observeActive()
+                .collectAsState(initial = emptyList())
+            val activeSession = activeSessions.firstOrNull()
+            val activeSetCount by (
+                activeSession?.let { db.setEntryDao().observeCountForSession(it.id) }
+                    ?: kotlinx.coroutines.flow.flowOf(0)
+                ).collectAsState(initial = 0)
             var toastMessage by remember { mutableStateOf<String?>(null) }
 
             LaunchedEffect(toastMessage) {
@@ -207,6 +224,9 @@ class MainActivity : ComponentActivity() {
 
                             is Screen.WorkoutHome -> {
                                 val previews = routineExerciseNames.groupBy { it.routineId }
+                                val activeTitle = activeSession?.routineId
+                                    ?.let { id -> routines.firstOrNull { it.id == id }?.name }
+                                    ?: WORKOUT_DEFAULT_TITLE
                                 WorkoutHomeScreen(
                                     routines = routines.map { routine ->
                                         RoutineSummary(
@@ -217,11 +237,29 @@ class MainActivity : ComponentActivity() {
                                                 .joinToString(", ") { it.exerciseName },
                                         )
                                     },
+                                    activeSession = activeSession?.let {
+                                        ActiveSessionSummary(
+                                            sessionId = it.id,
+                                            title = activeTitle,
+                                            setCount = activeSetCount,
+                                        )
+                                    },
                                     onBack = { screen = Screen.Home },
-                                    // Sessions land in W3; until then these
-                                    // navigate nowhere rather than pretending to.
-                                    onStartEmpty = { toastMessage = "Session logging lands next" },
-                                    onStartRoutine = { toastMessage = "Session logging lands next" },
+                                    onResumeSession = { screen = Screen.ActiveSession(it) },
+                                    onStartEmpty = {
+                                        lifecycleScope.launch {
+                                            screen = Screen.ActiveSession(startSession(db, null, "Workout"))
+                                            updateStreakWidgets(applicationContext)
+                                        }
+                                    },
+                                    onStartRoutine = { routineId ->
+                                        lifecycleScope.launch {
+                                            val name = routines.firstOrNull { it.id == routineId }?.name
+                                                ?: "Workout"
+                                            screen = Screen.ActiveSession(startSession(db, routineId, name))
+                                            updateStreakWidgets(applicationContext)
+                                        }
+                                    },
                                     onNewRoutine = { screen = Screen.RoutineBuilder(null) },
                                     onEditRoutine = { screen = Screen.RoutineBuilder(it) },
                                 )
@@ -234,6 +272,22 @@ class MainActivity : ComponentActivity() {
                                     library = exerciseLibrary,
                                     onDone = { screen = Screen.WorkoutHome },
                                     onSaved = { toastMessage = it },
+                                )
+                            }
+
+                            is Screen.ActiveSession -> {
+                                ActiveSessionHost(
+                                    sessionId = current.sessionId,
+                                    db = db,
+                                    library = exerciseLibrary,
+                                    routines = routines,
+                                    onLeave = { screen = Screen.WorkoutHome },
+                                    onEnded = { message ->
+                                        screen = Screen.Home
+                                        toastMessage = message
+                                        ReconcileScheduler.enqueueImmediate(applicationContext)
+                                        lifecycleScope.launch { updateStreakWidgets(applicationContext) }
+                                    },
                                 )
                             }
 
@@ -405,3 +459,165 @@ private fun RoutineBuilderEditor(
         },
     )
 }
+
+/**
+ * Creates a session and the `raw_entries` row that carries its streak credit,
+ * in one transaction (architecture.md §2.7).
+ *
+ * The raw row is written `PARSED` so the parse pass never sees it, and its
+ * rawText is a placeholder until the session ends. Streak credit lands here, at
+ * *start* — the widget and Daily Totals both read it immediately.
+ *
+ * @return the new session's id.
+ */
+private suspend fun startSession(
+    db: LifeSyncDatabase,
+    routineId: Long?,
+    routineName: String,
+): Long = db.withTransaction {
+    val rawEntryId = db.rawEntryDao().insert(
+        RawEntry(
+            idempotencyKey = UUID.randomUUID().toString(),
+            entryType = EntryType.WORKOUT,
+            rawText = "$routineName (in progress)",
+            loggedAt = Instant.now(),
+            parseStatus = com.lifesync.data.ParseStatus.PARSED,
+        ),
+    )
+    val sessionId = db.workoutSessionDao().insert(
+        WorkoutSession(routineId = routineId, rawEntryId = rawEntryId, startedAt = Instant.now()),
+    )
+    if (routineId != null) {
+        db.sessionExerciseDao().insertAll(
+            db.routineExerciseDao().forRoutine(routineId).map { row ->
+                SessionExercise(
+                    sessionId = sessionId,
+                    exerciseId = row.exerciseId,
+                    orderInSession = row.orderInRoutine,
+                    targetSets = row.targetSets,
+                )
+            },
+        )
+    }
+    sessionId
+}
+
+/**
+ * Assembles the running session from Room and applies the screen's edits.
+ *
+ * Everything the screen shows is a Flow, so a set written here comes back
+ * through Room rather than being mirrored in UI state — that is what makes the
+ * screen survive process death with nothing but an un-checked text field lost.
+ */
+@androidx.compose.runtime.Composable
+private fun ActiveSessionHost(
+    sessionId: Long,
+    db: LifeSyncDatabase,
+    library: List<com.lifesync.data.Exercise>,
+    routines: List<Routine>,
+    onLeave: () -> Unit,
+    onEnded: (String) -> Unit,
+) {
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val session by db.workoutSessionDao().observeById(sessionId).collectAsState(initial = null)
+    val sessionExercises by db.sessionExerciseDao().observeForSession(sessionId)
+        .collectAsState(initial = emptyList())
+    val sets by db.setEntryDao().observeForSession(sessionId).collectAsState(initial = emptyList())
+
+    val current = session ?: return
+    val byId = library.associateBy { it.id }
+    val title = current.routineId?.let { id -> routines.firstOrNull { it.id == id }?.name } ?: "Workout"
+
+    ActiveSessionScreen(
+        title = title,
+        exercises = sessionExercises.mapNotNull { sessionExercise ->
+            byId[sessionExercise.exerciseId]?.let { exercise ->
+                SessionExerciseUi(
+                    sessionExerciseId = sessionExercise.id,
+                    name = exercise.name,
+                    muscleGroup = exercise.muscleGroup,
+                    targetSets = sessionExercise.targetSets,
+                    completed = sets.filter { it.sessionExerciseId == sessionExercise.id }
+                        .sortedBy { it.setNumber },
+                )
+            }
+        },
+        library = library,
+        onClose = onLeave,
+        onFinish = {
+            scope.launch {
+                finishSession(db, sessionId, title)
+                onEnded("Workout finished")
+            }
+        },
+        onDiscard = {
+            scope.launch {
+                // Only ever reachable while the session is open, so nothing has
+                // been exported and the cascade is clean. Deleting the raw row
+                // takes the session with it (architecture.md §5).
+                db.workoutSessionDao().byId(sessionId)?.let { open ->
+                    db.workoutSessionDao().discardActive(sessionId)
+                    db.rawEntryDao().deleteById(open.rawEntryId)
+                }
+                onEnded("Workout discarded")
+            }
+        },
+        onCompleteSet = { sessionExerciseId, setNumber, weightKg, reps ->
+            scope.launch {
+                db.setEntryDao().insert(
+                    com.lifesync.data.SetEntry(
+                        sessionExerciseId = sessionExerciseId,
+                        setNumber = setNumber,
+                        weightKg = weightKg,
+                        reps = reps,
+                        completedAt = Instant.now(),
+                    ),
+                )
+            }
+        },
+        onUncompleteSet = { sessionExerciseId, setNumber ->
+            scope.launch { db.setEntryDao().delete(sessionExerciseId, setNumber) }
+        },
+        onAddExercise = { exercise ->
+            scope.launch {
+                db.sessionExerciseDao().insert(
+                    SessionExercise(
+                        sessionId = sessionId,
+                        exerciseId = exercise.id,
+                        orderInSession = db.sessionExerciseDao().nextOrder(sessionId),
+                        targetSets = DEFAULT_SESSION_TARGET_SETS,
+                    ),
+                )
+            }
+        },
+    )
+}
+
+/**
+ * Closes a session and replaces the placeholder rawText with a real summary.
+ *
+ * Both happen before the row is ever exported — `getUnexportedRaw()` holds back
+ * rows owned by an open session — so `Raw Entries` only ever sees the final
+ * text and stays append-only in practice.
+ */
+private suspend fun finishSession(db: LifeSyncDatabase, sessionId: Long, title: String) {
+    db.withTransaction {
+        val session = db.workoutSessionDao().byId(sessionId) ?: return@withTransaction
+        val exerciseCount = db.sessionExerciseDao().forSession(sessionId).size
+        val setCount = db.setEntryDao().countForSession(sessionId)
+        db.workoutSessionDao().close(sessionId, Instant.now())
+        db.rawEntryDao().updateRawText(session.rawEntryId, summaryText(title, exerciseCount, setCount))
+    }
+}
+
+/** "Push Day — 5 exercises, 18 sets". Singulars matter; this is read in a spreadsheet. */
+private fun summaryText(title: String, exercises: Int, sets: Int): String {
+    val exercisePart = "$exercises ${if (exercises == 1) "exercise" else "exercises"}"
+    val setPart = "$sets ${if (sets == 1) "set" else "sets"}"
+    return "$title — $exercisePart, $setPart"
+}
+
+private const val DEFAULT_SESSION_TARGET_SETS = 3
+
+/** Title for a session with no routine behind it. */
+private const val WORKOUT_DEFAULT_TITLE = "Workout"

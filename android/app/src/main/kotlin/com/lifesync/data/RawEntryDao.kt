@@ -36,12 +36,30 @@ interface RawEntryDao {
 
     // --- Reconcile pass 1: get the irreplaceable text off the device first. ---
 
-    @Query("SELECT * FROM raw_entries WHERE rawExportedAt IS NULL ORDER BY loggedAt")
+    /**
+     * Rows owned by a session that is still running are held back: the row's
+     * rawText is a placeholder until the session ends, and `Raw Entries` is
+     * append-only, so exporting early would pin the placeholder there forever
+     * (architecture.md §2.7). This is the one place the export path knows
+     * about the workout tables; the parse path still doesn't.
+     */
+    @Query(
+        """
+        SELECT * FROM raw_entries
+        WHERE rawExportedAt IS NULL
+          AND id NOT IN (SELECT rawEntryId FROM workout_sessions WHERE endedAt IS NULL)
+        ORDER BY loggedAt
+        """,
+    )
     suspend fun getUnexportedRaw(): List<RawEntry>
 
     // `synced` is set here too: nothing else writes it now that SyncWorker is
     // gone, and the home screen still renders a per-entry dot from it. Both
     // go away with the rest of the server path.
+    /** Only ever called before first export — see [getUnexportedRaw]. */
+    @Query("UPDATE raw_entries SET rawText = :rawText WHERE id = :id")
+    suspend fun updateRawText(id: Long, rawText: String)
+
     @Query("UPDATE raw_entries SET rawExportedAt = :exportedAt, synced = 1 WHERE id = :id")
     suspend fun markRawExported(id: Long, exportedAt: Instant)
 

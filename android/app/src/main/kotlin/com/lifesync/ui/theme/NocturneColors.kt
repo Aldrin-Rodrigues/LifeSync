@@ -10,6 +10,7 @@ object NocturneColors {
     val Divider = Color(0x29E9E9ED)
 
     val Accent = Color(0xFF9184D9)
+    val Accent100 = Color(0xFFF5F4FF)
     val Accent200 = Color(0xFFE7E5FE)
     val Accent300 = Color(0xFFD2CEFD)
     val Accent400 = Color(0xFFB5ABFC)
