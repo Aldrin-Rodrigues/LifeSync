@@ -44,5 +44,4 @@ data class SessionExercise(
     val exerciseId: Long,
     val orderInSession: Int,
     val targetSets: Int,
-    val restSeconds: Int,
 )

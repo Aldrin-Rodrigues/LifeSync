@@ -77,14 +77,11 @@ import java.time.format.DateTimeFormatter
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LogEntryScreen(
-    initialType: EntryType,
     recentFood: List<String>,
-    recentWorkout: List<String>,
     onBack: () -> Unit,
-    onLog: (EntryType, String, LocalTime, MealType?, Uri?) -> Unit,
+    onLog: (String, LocalTime, MealType?, Uri?) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var entryType by remember { mutableStateOf(initialType) }
     var entryText by remember { mutableStateOf("") }
     var entryTime by remember { mutableStateOf(LocalTime.now()) }
     var timeEditing by remember { mutableStateOf(false) }
@@ -106,7 +103,7 @@ fun LogEntryScreen(
     ) { picked -> if (picked != null) photoUri = picked }
 
     val timeFormatter = remember { DateTimeFormatter.ofPattern("h:mm a") }
-    val recentSuggestions = if (entryType == EntryType.FOOD) recentFood else recentWorkout
+    val recentSuggestions = recentFood
 
     Column(modifier = modifier.fillMaxSize()) {
         Row(
@@ -117,7 +114,7 @@ fun LogEntryScreen(
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
             }
             Text(
-                if (entryType == EntryType.FOOD) "Log Food" else "Log Workout",
+                "Log Food",
                 modifier = Modifier.weight(1f),
                 textAlign = TextAlign.Center,
                 fontWeight = FontWeight.Medium,
@@ -126,13 +123,7 @@ fun LogEntryScreen(
             Box(modifier = Modifier.width(34.dp))
         }
 
-        PillToggle(
-            options = listOf(EntryType.FOOD, EntryType.WORKOUT),
-            selected = entryType,
-            label = { if (it == EntryType.FOOD) "Food" else "Workout" },
-            onSelect = { entryType = it },
-            modifier = Modifier.fillMaxWidth().padding(20.dp, 10.dp, 20.dp, 14.dp),
-        )
+        Spacer(Modifier.height(10.dp))
 
         Row(
             modifier = Modifier
@@ -172,32 +163,27 @@ fun LogEntryScreen(
             )
         }
 
-        if (entryType == EntryType.FOOD) {
-            JoinedSegments(
-                options = MealType.entries,
-                selected = mealType,
-                label = { it.label },
-                onSelect = { mealType = it },
-                modifier = Modifier.fillMaxWidth().padding(20.dp, 14.dp, 20.dp, 12.dp),
-            )
-        }
+        JoinedSegments(
+            options = MealType.entries,
+            selected = mealType,
+            label = { it.label },
+            onSelect = { mealType = it },
+            modifier = Modifier.fillMaxWidth().padding(20.dp, 14.dp, 20.dp, 12.dp),
+        )
 
         OutlinedTextField(
             value = entryText,
             onValueChange = { entryText = it },
-            placeholder = { Text(if (entryType == EntryType.FOOD) "What did you eat?" else "What did you do?") },
+            placeholder = { Text("What did you eat?") },
             modifier = Modifier.fillMaxWidth().padding(20.dp, 14.dp).height(170.dp),
             shape = RoundedCornerShape(16.dp),
         )
 
-        // Food only: a workout photo has nothing to contribute to extraction.
-        if (entryType == EntryType.FOOD) {
-            PhotoRow(
-                photoUri = photoUri,
-                onAdd = { photoSheetOpen = true },
-                onRemove = { photoUri = null },
-            )
-        }
+        PhotoRow(
+            photoUri = photoUri,
+            onAdd = { photoSheetOpen = true },
+            onRemove = { photoUri = null },
+        )
 
         if (recentSuggestions.isNotEmpty()) {
             Text(
@@ -232,13 +218,7 @@ fun LogEntryScreen(
         Button(
             onClick = {
                 if (entryText.isNotBlank()) {
-                    onLog(
-                        entryType,
-                        entryText.trim(),
-                        entryTime,
-                        if (entryType == EntryType.FOOD) mealType else null,
-                        photoUri.takeIf { entryType == EntryType.FOOD },
-                    )
+                    onLog(entryText.trim(), entryTime, mealType, photoUri)
                 }
             },
             enabled = entryText.isNotBlank(),

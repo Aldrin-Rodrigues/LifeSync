@@ -33,7 +33,13 @@ import com.lifesync.reminders.ReminderScheduler
 import com.lifesync.reminders.Reminders
 import com.lifesync.security.CredentialStore
 import com.lifesync.sync.ReconcileScheduler
+import com.lifesync.data.Routine
+import com.lifesync.data.RoutineExercise
 import com.lifesync.ui.components.Toast
+import com.lifesync.ui.workout.BuilderExercise
+import com.lifesync.ui.workout.RoutineBuilderScreen
+import com.lifesync.ui.workout.RoutineSummary
+import com.lifesync.ui.workout.WorkoutHomeScreen
 import com.lifesync.widget.updateStreakWidgets
 import com.lifesync.ui.theme.NocturneColors
 import com.lifesync.ui.theme.NocturneTheme
@@ -46,9 +52,13 @@ import kotlinx.coroutines.launch
 
 private sealed class Screen {
     data object Home : Screen()
-    data class Log(val type: EntryType) : Screen()
+    data object Log : Screen()
     data object Rest : Screen()
     data object Settings : Screen()
+    data object WorkoutHome : Screen()
+
+    /** [routineId] is null for a routine being created. */
+    data class RoutineBuilder(val routineId: Long?) : Screen()
 }
 
 class MainActivity : ComponentActivity() {
@@ -89,6 +99,10 @@ class MainActivity : ComponentActivity() {
             // minutes or hours after the entry, and Room's Flow repaints the
             // screen when it happens, with no polling or manual refresh.
             val meals by db.mealDao().observeAll().collectAsState(initial = emptyList())
+            val routines by db.routineDao().observeAll().collectAsState(initial = emptyList())
+            val routineExerciseNames by db.routineExerciseDao().observeExerciseNames()
+                .collectAsState(initial = emptyList())
+            val exerciseLibrary by db.exerciseDao().observeAll().collectAsState(initial = emptyList())
             var toastMessage by remember { mutableStateOf<String?>(null) }
 
             LaunchedEffect(toastMessage) {
@@ -152,8 +166,8 @@ class MainActivity : ComponentActivity() {
                                     foodStreak = StreakCalculator.foodStreak(entries, zone),
                                     workoutStreak = StreakCalculator.workoutStreak(entries, zone),
                                     workoutGraceUsed = StreakCalculator.workoutGraceUsed(entries, today),
-                                    onOpenFood = { screen = Screen.Log(EntryType.FOOD) },
-                                    onOpenWorkout = { screen = Screen.Log(EntryType.WORKOUT) },
+                                    onOpenFood = { screen = Screen.Log },
+                                    onOpenWorkout = { screen = Screen.WorkoutHome },
                                     onOpenRest = { screen = Screen.Rest },
                                     onOpenSettings = { screen = Screen.Settings },
                                     onRetryParse = { entryId ->
@@ -168,17 +182,12 @@ class MainActivity : ComponentActivity() {
                             }
 
                             is Screen.Log -> {
-                                val recentFood = recentTexts(entries, EntryType.FOOD)
-                                val recentWorkout = recentTexts(entries, EntryType.WORKOUT)
-
                                 LogEntryScreen(
-                                    initialType = current.type,
-                                    recentFood = recentFood,
-                                    recentWorkout = recentWorkout,
+                                    recentFood = recentTexts(entries, EntryType.FOOD),
                                     onBack = { screen = Screen.Home },
-                                    onLog = { entryType, text, time, mealType, photoUri ->
+                                    onLog = { text, time, mealType, photoUri ->
                                         log(
-                                            entryType,
+                                            EntryType.FOOD,
                                             text,
                                             time.atDate(today(zone)).atZone(zone).toInstant(),
                                             "Logged — streak continues",
@@ -193,6 +202,38 @@ class MainActivity : ComponentActivity() {
                                 RestDayScreen(
                                     onCancel = { screen = Screen.Home },
                                     onConfirm = { log(EntryType.REST, null, Instant.now(), "Rest day logged") },
+                                )
+                            }
+
+                            is Screen.WorkoutHome -> {
+                                val previews = routineExerciseNames.groupBy { it.routineId }
+                                WorkoutHomeScreen(
+                                    routines = routines.map { routine ->
+                                        RoutineSummary(
+                                            id = routine.id,
+                                            name = routine.name,
+                                            exercisePreview = previews[routine.id]
+                                                .orEmpty()
+                                                .joinToString(", ") { it.exerciseName },
+                                        )
+                                    },
+                                    onBack = { screen = Screen.Home },
+                                    // Sessions land in W3; until then these
+                                    // navigate nowhere rather than pretending to.
+                                    onStartEmpty = { toastMessage = "Session logging lands next" },
+                                    onStartRoutine = { toastMessage = "Session logging lands next" },
+                                    onNewRoutine = { screen = Screen.RoutineBuilder(null) },
+                                    onEditRoutine = { screen = Screen.RoutineBuilder(it) },
+                                )
+                            }
+
+                            is Screen.RoutineBuilder -> {
+                                RoutineBuilderEditor(
+                                    routineId = current.routineId,
+                                    db = db,
+                                    library = exerciseLibrary,
+                                    onDone = { screen = Screen.WorkoutHome },
+                                    onSaved = { toastMessage = it },
                                 )
                             }
 
@@ -265,8 +306,10 @@ class MainActivity : ComponentActivity() {
 }
 
 private fun screenFor(intent: Intent?): Screen = when (intent?.getStringExtra(MainActivity.EXTRA_OPEN)) {
-    MainActivity.OPEN_LOG_FOOD -> Screen.Log(EntryType.FOOD)
-    MainActivity.OPEN_LOG_WORKOUT -> Screen.Log(EntryType.WORKOUT)
+    MainActivity.OPEN_LOG_FOOD -> Screen.Log
+    // The widget's workout button now opens the tracker, not a text form —
+    // workouts no longer go through the parse path (architecture.md §2.7).
+    MainActivity.OPEN_LOG_WORKOUT -> Screen.WorkoutHome
     MainActivity.OPEN_LOG_REST -> Screen.Rest
     else -> Screen.Home
 }
@@ -282,3 +325,83 @@ private fun recentTexts(entries: List<RawEntry>, type: EntryType, limit: Int = 4
         .distinct()
         .take(limit)
         .toList()
+
+/**
+ * Loads a routine's rows for the builder and writes them back on save.
+ *
+ * Kept out of [RoutineBuilderScreen] so that screen stays a pure form over a
+ * draft list — the same shape as the other screens here, which take data in and
+ * hand edits back out.
+ */
+@androidx.compose.runtime.Composable
+private fun RoutineBuilderEditor(
+    routineId: Long?,
+    db: LifeSyncDatabase,
+    library: List<com.lifesync.data.Exercise>,
+    onDone: () -> Unit,
+    onSaved: (String) -> Unit,
+) {
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var loaded by remember { mutableStateOf(routineId == null) }
+    var initialName by remember { mutableStateOf("") }
+    var initialExercises by remember { mutableStateOf(emptyList<BuilderExercise>()) }
+
+    LaunchedEffect(routineId, library) {
+        if (routineId == null || library.isEmpty()) return@LaunchedEffect
+        val byId = library.associateBy { it.id }
+        initialName = db.routineDao().byId(routineId)?.name.orEmpty()
+        initialExercises = db.routineExerciseDao().forRoutine(routineId).mapNotNull { row ->
+            byId[row.exerciseId]?.let { exercise ->
+                BuilderExercise(
+                    key = row.id,
+                    exerciseId = exercise.id,
+                    name = exercise.name,
+                    muscleGroup = exercise.muscleGroup,
+                    targetSets = row.targetSets,
+                )
+            }
+        }
+        loaded = true
+    }
+
+    if (!loaded) return
+
+    RoutineBuilderScreen(
+        initialName = initialName,
+        initialExercises = initialExercises,
+        library = library,
+        onBack = onDone,
+        onSave = { name, exercises ->
+            scope.launch {
+                // Replace-in-place rather than diffing: routine_exercises rows
+                // are referenced by nothing (a session copies their values into
+                // session_exercises), so reassigning ids is free.
+                val id = if (routineId == null) {
+                    db.routineDao().insert(
+                        Routine(
+                            name = name,
+                            sortOrder = db.routineDao().nextSortOrder(),
+                            createdAt = Instant.now(),
+                        ),
+                    )
+                } else {
+                    db.routineDao().byId(routineId)?.let { db.routineDao().update(it.copy(name = name)) }
+                    db.routineExerciseDao().deleteForRoutine(routineId)
+                    routineId
+                }
+                db.routineExerciseDao().insertAll(
+                    exercises.mapIndexed { index, exercise ->
+                        RoutineExercise(
+                            routineId = id,
+                            exerciseId = exercise.exerciseId,
+                            orderInRoutine = index,
+                            targetSets = exercise.targetSets,
+                        )
+                    },
+                )
+                onSaved("Routine saved")
+                onDone()
+            }
+        },
+    )
+}

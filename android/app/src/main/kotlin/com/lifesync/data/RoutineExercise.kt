@@ -39,5 +39,4 @@ data class RoutineExercise(
     val exerciseId: Long,
     val orderInRoutine: Int,
     val targetSets: Int,
-    val restSeconds: Int,
 )

@@ -137,7 +137,6 @@ abstract class LifeSyncDatabase : RoomDatabase() {
                         exerciseId INTEGER NOT NULL,
                         orderInRoutine INTEGER NOT NULL,
                         targetSets INTEGER NOT NULL,
-                        restSeconds INTEGER NOT NULL,
                         FOREIGN KEY(routineId) REFERENCES routines(id)
                             ON UPDATE NO ACTION ON DELETE CASCADE,
                         FOREIGN KEY(exerciseId) REFERENCES exercises(id)
@@ -187,7 +186,6 @@ abstract class LifeSyncDatabase : RoomDatabase() {
                         exerciseId INTEGER NOT NULL,
                         orderInSession INTEGER NOT NULL,
                         targetSets INTEGER NOT NULL,
-                        restSeconds INTEGER NOT NULL,
                         FOREIGN KEY(sessionId) REFERENCES workout_sessions(id)
                             ON UPDATE NO ACTION ON DELETE CASCADE,
                         FOREIGN KEY(exerciseId) REFERENCES exercises(id)

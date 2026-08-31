@@ -457,7 +457,6 @@ data class RoutineExercise(
   val exerciseId: Long,
   val orderInRoutine: Int,
   val targetSets: Int,
-  val restSeconds: Int,
 )
 
 // STORED — one per workout performed.
@@ -479,7 +478,6 @@ data class SessionExercise(
   val exerciseId: Long,
   val orderInSession: Int,
   val targetSets: Int,
-  val restSeconds: Int,
 )
 
 // STORED — one row per COMPLETED set. Deleted on uncheck.
@@ -725,6 +723,10 @@ row (§2.7). Streak credit lands when a session *starts*.
   reached from a Home button, exactly as `Rest` and `Settings` are. A bottom
   bar would be new chrome for every existing screen.
 
+- **No rest timer** (2026-08-31). Routines carry target sets and nothing
+  time-related; the migration was amended in place rather than adding a 4→5,
+  since no device had run the column.
+
 - **`session_exercises` is a real table, not a derivation.** Sessions
   snapshot their contents so routine edits are not retroactive, and so empty
   workouts have somewhere to hold an exercise before its first set.
@@ -766,10 +768,10 @@ row (§2.7). Streak credit lands when a session *starts*.
   running, and cycling need a nullable `reps`, a duration column, and a
   per-exercise mode every screen must branch on. Deferred deliberately, not
   overlooked.
-- **Rest timer behaviour.** `restSeconds` is stored per exercise, but whether
-  it runs as a foreground countdown, fires a notification, or is purely
-  advisory is undecided — a countdown that survives backgrounding is a
-  materially bigger feature than a number in a table.
+- ~~Rest timer behaviour.~~ **Closed 2026-08-31: there is no rest timer.**
+  `restSeconds` was dropped from `routine_exercises` and `session_exercises`
+  before either shipped. A countdown that survives backgrounding is a
+  materially bigger feature than a number in a table, and it isn't wanted.
 - Restore procedure. The backup exists; the *restore* has never been
   exercised. An untested restore is a hypothesis, not a backup.
 - Photo handling: retention on-device, and whether an unparsed photo entry

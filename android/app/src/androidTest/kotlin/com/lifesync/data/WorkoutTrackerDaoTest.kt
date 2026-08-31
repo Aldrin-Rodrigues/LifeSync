@@ -76,8 +76,8 @@ class WorkoutTrackerDaoTest {
     fun sameExerciseTwiceInASessionKeepsSeparateSets() = runBlocking {
         val sessionId = session()
         val exerciseId = exercises.insert(Exercise(name = "Bench Press", muscleGroup = MuscleGroup.CHEST))
-        val first = sessionExercises.insert(SessionExercise(sessionId = sessionId, exerciseId = exerciseId, orderInSession = 0, targetSets = 3, restSeconds = 90))
-        val second = sessionExercises.insert(SessionExercise(sessionId = sessionId, exerciseId = exerciseId, orderInSession = 1, targetSets = 2, restSeconds = 90))
+        val first = sessionExercises.insert(SessionExercise(sessionId = sessionId, exerciseId = exerciseId, orderInSession = 0, targetSets = 3))
+        val second = sessionExercises.insert(SessionExercise(sessionId = sessionId, exerciseId = exerciseId, orderInSession = 1, targetSets = 2))
 
         sets.insert(SetEntry(sessionExerciseId = first, setNumber = 1, weightKg = 80.0, reps = 5, completedAt = startedAt))
         sets.insert(SetEntry(sessionExerciseId = second, setNumber = 1, weightKg = 60.0, reps = 10, completedAt = startedAt))
@@ -195,7 +195,7 @@ class WorkoutTrackerDaoTest {
         val sessionId = session()
         val exerciseId = exercises.insert(Exercise(name = "Back Squat ${UUID.randomUUID()}", muscleGroup = MuscleGroup.LEGS))
         return sessionExercises.insert(
-            SessionExercise(sessionId = sessionId, exerciseId = exerciseId, orderInSession = 0, targetSets = 3, restSeconds = 120),
+            SessionExercise(sessionId = sessionId, exerciseId = exerciseId, orderInSession = 0, targetSets = 3),
         )
     }
 
