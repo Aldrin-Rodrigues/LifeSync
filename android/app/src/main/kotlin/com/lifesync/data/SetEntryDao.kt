@@ -37,7 +37,33 @@ interface SetEntryDao {
     @Query("SELECT COUNT(*) FROM set_entries se JOIN session_exercises sx ON sx.id = se.sessionExerciseId WHERE sx.sessionId = :sessionId")
     suspend fun countForSession(sessionId: Long): Int
 
+    /**
+     * Everything the Workout Sets export needs for one session, joined and
+     * ordered the way it should appear in the sheet.
+     */
+    @Query(
+        """
+        SELECT se.setNumber AS setNumber, se.weightKg AS weightKg, se.reps AS reps,
+               se.completedAt AS completedAt, e.name AS exerciseName
+        FROM set_entries se
+        JOIN session_exercises sx ON sx.id = se.sessionExerciseId
+        JOIN exercises e ON e.id = sx.exerciseId
+        WHERE sx.sessionId = :sessionId
+        ORDER BY sx.orderInSession, se.setNumber
+        """,
+    )
+    suspend fun exportRowsForSession(sessionId: Long): List<ExportedSetRow>
+
     /** Drives the resume card's "N sets logged" without a manual refresh. */
     @Query("SELECT COUNT(*) FROM set_entries se JOIN session_exercises sx ON sx.id = se.sessionExerciseId WHERE sx.sessionId = :sessionId")
     fun observeCountForSession(sessionId: Long): Flow<Int>
 }
+
+/** Projection for the Workout Sets export. */
+data class ExportedSetRow(
+    val setNumber: Int,
+    val weightKg: Double?,
+    val reps: Int,
+    val completedAt: java.time.Instant,
+    val exerciseName: String,
+)

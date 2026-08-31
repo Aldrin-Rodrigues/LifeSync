@@ -215,7 +215,40 @@ class ReconcileWorker internal constructor(
             progressed = true
         }
 
-        // Workout Sets export lands in W5.
+        // One closed session at a time, each watermarked before the next is
+        // attempted: a failure partway through re-sends only the session that
+        // didn't complete, and the idempotency key makes even that safe.
+        for (session in db.workoutSessionDao().getUnexported()) {
+            val rows = db.setEntryDao().exportRowsForSession(session.id)
+            if (rows.isEmpty()) {
+                // A finished session with nothing logged. Nothing to append,
+                // but it must still be watermarked or it is retried forever.
+                db.workoutSessionDao().markExported(session.id, deps.now())
+                progressed = true
+                continue
+            }
+            val key = db.rawEntryDao().idempotencyKeysFor(listOf(session.rawEntryId))
+                .firstOrNull()?.idempotencyKey ?: continue
+            val routineName = session.routineId
+                ?.let { db.routineDao().byId(it)?.name }
+                .orEmpty()
+
+            exporter.exportWorkoutSets(
+                rows.map { row ->
+                    com.lifesync.sheets.ExportableSet(
+                        idempotencyKey = key,
+                        routineName = routineName,
+                        exerciseName = row.exerciseName,
+                        setNumber = row.setNumber,
+                        weightKg = row.weightKg,
+                        reps = row.reps,
+                        completedAt = row.completedAt,
+                    )
+                },
+            )
+            db.workoutSessionDao().markExported(session.id, deps.now())
+            progressed = true
+        }
 
         exporter.exportDailySummary(
             com.lifesync.data.DailySummaryCalculator.all(

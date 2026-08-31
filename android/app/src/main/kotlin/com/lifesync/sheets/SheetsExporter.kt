@@ -46,6 +46,17 @@ internal class SheetsExporter(private val api: SheetsApi) : SheetsExport {
     }
 
     /**
+     * Pass 3b. A session is closed — and therefore immutable — before it is
+     * ever offered here, so the whole batch goes in one append and the
+     * watermark that follows covers all of it.
+     */
+    override fun exportWorkoutSets(sets: List<ExportableSet>) {
+        if (sets.isEmpty()) return
+        ensureTab(TabSchemas.WORKOUT_SETS, TabSchemas.WORKOUT_SETS_HEADER)
+        api.appendRows(TabSchemas.WORKOUT_SETS, sets.map(TabSchemas::workoutSetRow))
+    }
+
+    /**
      * Upsert by date — see SheetsUpsert for why this isn't a clear-and-rewrite.
      *
      * Summaries come from the device, which is the source of truth

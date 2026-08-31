@@ -20,6 +20,12 @@ internal object TabSchemas {
 
     const val RAW_ENTRIES = "Raw Entries"
     const val MEALS = "Meals"
+
+    // Replaces the retired "Workouts" tab, which held one row per Gemini-parsed
+    // workout. The structured tracker records weight and reps per set, which
+    // that shape can't express without either losing data or silently
+    // redefining weight_kg under an unchanged header (architecture.md §2.6).
+    const val WORKOUT_SETS = "Workout Sets"
     // Deliberately not "Daily Summary"/"Streaks": those tabs already exist in
     // the spreadsheet, written by the laptop exporter, and the app's Streaks
     // schema differs (no consecutive_gap_days, which is derived now). Distinct
@@ -36,6 +42,12 @@ internal object TabSchemas {
     )
     val MEALS_HEADER = listOf(
         "idempotency_key", "description", "calories", "protein_g", "carbs_g", "fat_g", "logged_at",
+    )
+    // Keyed on the session's raw_entries key, so this joins back to Raw Entries
+    // with no new key concept. routine_name is blank for an empty workout.
+    val WORKOUT_SETS_HEADER = listOf(
+        "idempotency_key", "routine_name", "exercise", "set_number",
+        "weight_kg", "reps", "completed_at",
     )
     val DAILY_SUMMARY_HEADER = listOf(
         "date", "total_calories", "total_protein_g", "workout_count",
@@ -66,6 +78,20 @@ internal object TabSchemas {
         cell(meal.loggedAt),
     )
 
+    /**
+     * One completed set. A NULL weight is bodyweight and exports as an empty
+     * cell — distinct from 0, which would read as "zero kilograms".
+     */
+    fun workoutSetRow(row: ExportableSet) = listOf(
+        row.idempotencyKey,
+        row.routineName,
+        row.exerciseName,
+        cell(row.setNumber),
+        cell(row.weightKg),
+        cell(row.reps),
+        cell(row.completedAt),
+    )
+
     fun dailySummaryRow(summary: DailySummary) = listOf(
         summary.date.toString(),
         cell(summary.totalCalories),
@@ -89,3 +115,17 @@ internal object TabSchemas {
         else -> value.toString()
     }
 }
+
+/**
+ * A set flattened for export: the session's identity and the exercise's name
+ * resolved, so the exporter needs no database access of its own.
+ */
+internal data class ExportableSet(
+    val idempotencyKey: String,
+    val routineName: String,
+    val exerciseName: String,
+    val setNumber: Int,
+    val weightKg: Double?,
+    val reps: Int,
+    val completedAt: Instant,
+)

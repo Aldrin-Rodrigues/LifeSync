@@ -9,6 +9,11 @@ import androidx.work.WorkerParameters
 import androidx.work.testing.TestListenableWorkerBuilder
 import com.lifesync.data.DailySummary
 import com.lifesync.data.EntryType
+import com.lifesync.data.Exercise
+import com.lifesync.data.MuscleGroup
+import com.lifesync.data.SessionExercise
+import com.lifesync.data.SetEntry
+import com.lifesync.data.WorkoutSession
 import com.lifesync.data.LifeSyncDatabase
 import com.lifesync.data.Meal
 import com.lifesync.data.ParseStatus
@@ -53,6 +58,8 @@ class ReconcileWorkerTest {
         val calls = mutableListOf<String>()
         /** Every key ever appended — a duplicate here is a duplicate row in the Sheet. */
         val exportedMealKeys = mutableListOf<String>()
+        /** Every set row ever appended — duplicates here are duplicate sheet rows. */
+        internal val exportedSets = mutableListOf<com.lifesync.sheets.ExportableSet>()
         var rawExportFails = false
         var mealExportFails = false
         var dailySummaryFails = false
@@ -280,6 +287,80 @@ class ReconcileWorkerTest {
         assertEquals(0, gemini.requestCount)
     }
 
+    // ── Workout Sets export ─────────────────────────────────────────────────
+
+    /**
+     * A closed session exports its sets once and never again — the watermark
+     * is what keeps the second run from duplicating rows in the sheet.
+     */
+    @Test
+    fun closedSessionExportsItsSetsExactlyOnce() = runBlocking {
+        val sessionId = closedSessionWithSets()
+
+        runWorker()
+
+        assertEquals(3, recorder.exportedSets.size)
+        assertEquals(listOf(1, 2, 3), recorder.exportedSets.map { it.setNumber })
+        assertEquals("Bench Press", recorder.exportedSets.first().exerciseName)
+        assertNull("bodyweight must export as a blank cell, not 0", recorder.exportedSets[2].weightKg)
+        assertNotNull(db.workoutSessionDao().byId(sessionId)?.exportedAt)
+
+        recorder.exportedSets.clear()
+        runWorker()
+        assertTrue("a second run must append nothing", recorder.exportedSets.isEmpty())
+    }
+
+    /** An open session is not exportable, however many sets it holds. */
+    @Test
+    fun openSessionExportsNothing() = runBlocking {
+        closedSessionWithSets(close = false)
+
+        runWorker()
+
+        assertTrue(recorder.exportedSets.isEmpty())
+        assertTrue(
+            "its placeholder raw row must be held back too",
+            recorder.calls.none { it == "exportWorkoutSets" },
+        )
+    }
+
+    /**
+     * A session finished with nothing logged still has to be watermarked, or
+     * the worker retries it on every tick forever.
+     */
+    @Test
+    fun emptyClosedSessionIsWatermarkedWithoutAppending() = runBlocking {
+        val rawEntryId = insert(EntryType.WORKOUT, "Workout (in progress)")
+        val sessionId = db.workoutSessionDao().insert(
+            WorkoutSession(routineId = null, rawEntryId = rawEntryId, startedAt = loggedAt),
+        )
+        db.workoutSessionDao().close(sessionId, loggedAt.plusSeconds(60))
+
+        runWorker()
+
+        assertTrue(recorder.exportedSets.isEmpty())
+        assertNotNull(db.workoutSessionDao().byId(sessionId)?.exportedAt)
+    }
+
+    /** @return the session id. */
+    private suspend fun closedSessionWithSets(close: Boolean = true): Long {
+        val rawEntryId = insert(EntryType.WORKOUT, "Push Day (in progress)")
+        val sessionId = db.workoutSessionDao().insert(
+            WorkoutSession(routineId = null, rawEntryId = rawEntryId, startedAt = loggedAt),
+        )
+        val exerciseId = db.exerciseDao().insert(
+            Exercise(name = "Bench Press", muscleGroup = MuscleGroup.CHEST),
+        )
+        val sessionExerciseId = db.sessionExerciseDao().insert(
+            SessionExercise(sessionId = sessionId, exerciseId = exerciseId, orderInSession = 0, targetSets = 3),
+        )
+        db.setEntryDao().insert(SetEntry(sessionExerciseId = sessionExerciseId, setNumber = 1, weightKg = 60.0, reps = 10, completedAt = loggedAt))
+        db.setEntryDao().insert(SetEntry(sessionExerciseId = sessionExerciseId, setNumber = 2, weightKg = 60.0, reps = 10, completedAt = loggedAt))
+        db.setEntryDao().insert(SetEntry(sessionExerciseId = sessionExerciseId, setNumber = 3, weightKg = null, reps = 8, completedAt = loggedAt))
+        if (close) db.workoutSessionDao().close(sessionId, loggedAt.plusSeconds(3600))
+        return sessionId
+    }
+
     private suspend fun insert(type: EntryType, text: String?) = entries.insert(
         RawEntry(
             idempotencyKey = UUID.randomUUID().toString(),
@@ -337,6 +418,11 @@ private class FakeExporter(private val recorder: ReconcileWorkerTest.CallRecorde
         recorder.calls += "exportMeals"
         recorder.exportedMealKeys += meals.mapNotNull { idempotencyKeys[it.rawEntryId] }
         if (recorder.mealExportFails) throw SheetsAuthError("meals export unavailable")
+    }
+
+    override fun exportWorkoutSets(sets: List<com.lifesync.sheets.ExportableSet>) {
+        recorder.calls += "exportWorkoutSets"
+        recorder.exportedSets += sets
     }
 
     override fun exportDailySummary(summaries: List<DailySummary>) {

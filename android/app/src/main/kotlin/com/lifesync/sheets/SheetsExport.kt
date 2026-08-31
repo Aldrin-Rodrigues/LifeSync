@@ -15,6 +15,9 @@ internal interface SheetsExport {
 
     fun exportMeals(meals: List<Meal>, idempotencyKeys: Map<Long, String>)
 
+    /** One closed session's sets, appended as a single batch. */
+    fun exportWorkoutSets(sets: List<ExportableSet>)
+
     fun exportDailySummary(summaries: List<DailySummary>)
 
     fun exportStreaks(food: StreakCalculator.StreakState, workout: StreakCalculator.StreakState)
