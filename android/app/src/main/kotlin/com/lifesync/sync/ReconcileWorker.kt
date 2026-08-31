@@ -8,6 +8,7 @@ import com.lifesync.data.EntryType
 import com.lifesync.data.LifeSyncDatabase
 import com.lifesync.data.Meal
 import com.lifesync.data.RawEntry
+import com.lifesync.data.SessionCloser
 import com.lifesync.data.StreakCalculator
 import com.lifesync.parse.ExtractedMeal
 import com.lifesync.parse.ExtractionError
@@ -25,8 +26,9 @@ private const val TAG = "ReconcileWorker"
 /**
  * The reliability loop, in one idempotent worker (architecture.md §4).
  *
- * Three convergent passes, in this order:
- *   1. export raw entries       2. parse pending      3. export parsed + derived
+ * Four convergent passes, in this order:
+ *   0. close stale sessions     1. export raw entries
+ *   2. parse pending            3. export parsed + derived
  *
  * A reconciler rather than a chain: network loss mid-run, a reboot, or a 429
  * are then all just "some passes haven't completed yet", and the next run
@@ -90,6 +92,11 @@ class ReconcileWorker internal constructor(
             Log.w(TAG, "Sheets credentials unusable", it)
             null
         }
+
+        // Pass 0 — close sessions left open past their own day. Runs before
+        // the export pass because the export gate holds back an open session's
+        // raw row: until this closes it, the workout reaches Sheets nowhere.
+        if (SessionCloser.closeStale(db, deps.zone, deps.now()) > 0) anyProgress = true
 
         // Pass 1 — raw export.
         if (exporter != null) {

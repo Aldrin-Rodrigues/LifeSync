@@ -37,6 +37,7 @@ import com.lifesync.sync.ReconcileScheduler
 import com.lifesync.data.Routine
 import com.lifesync.data.RoutineExercise
 import com.lifesync.ui.components.Toast
+import com.lifesync.data.SessionCloser
 import com.lifesync.data.SessionExercise
 import com.lifesync.data.WorkoutSession
 import com.lifesync.ui.workout.ActiveSessionScreen
@@ -80,6 +81,12 @@ class MainActivity : ComponentActivity() {
         val db = LifeSyncDatabase.getInstance(applicationContext)
         val credentials = CredentialStore(applicationContext)
         val zone = ZoneId.systemDefault()
+
+        // A session left running overnight is closed at the midnight ending its
+        // own day, keeping whatever was logged. The worker sweeps too; doing it
+        // here as well means an open app never shows yesterday's session as
+        // still running while it waits for the next worker window.
+        lifecycleScope.launch { SessionCloser.closeStale(db, zone, Instant.now()) }
 
         ReconcileScheduler.schedulePeriodic(applicationContext)
         ReconcileScheduler.enqueueImmediate(applicationContext)
@@ -546,7 +553,7 @@ private fun ActiveSessionHost(
         onClose = onLeave,
         onFinish = {
             scope.launch {
-                finishSession(db, sessionId, title)
+                SessionCloser.close(db, sessionId, Instant.now())
                 onEnded("Workout finished")
             }
         },
@@ -593,31 +600,7 @@ private fun ActiveSessionHost(
     )
 }
 
-/**
- * Closes a session and replaces the placeholder rawText with a real summary.
- *
- * Both happen before the row is ever exported — `getUnexportedRaw()` holds back
- * rows owned by an open session — so `Raw Entries` only ever sees the final
- * text and stays append-only in practice.
- */
-private suspend fun finishSession(db: LifeSyncDatabase, sessionId: Long, title: String) {
-    db.withTransaction {
-        val session = db.workoutSessionDao().byId(sessionId) ?: return@withTransaction
-        val exerciseCount = db.sessionExerciseDao().forSession(sessionId).size
-        val setCount = db.setEntryDao().countForSession(sessionId)
-        db.workoutSessionDao().close(sessionId, Instant.now())
-        db.rawEntryDao().updateRawText(session.rawEntryId, summaryText(title, exerciseCount, setCount))
-    }
-}
-
-/** "Push Day — 5 exercises, 18 sets". Singulars matter; this is read in a spreadsheet. */
-private fun summaryText(title: String, exercises: Int, sets: Int): String {
-    val exercisePart = "$exercises ${if (exercises == 1) "exercise" else "exercises"}"
-    val setPart = "$sets ${if (sets == 1) "set" else "sets"}"
-    return "$title — $exercisePart, $setPart"
-}
-
 private const val DEFAULT_SESSION_TARGET_SETS = 3
 
 /** Title for a session with no routine behind it. */
-private const val WORKOUT_DEFAULT_TITLE = "Workout"
+private const val WORKOUT_DEFAULT_TITLE = SessionCloser.DEFAULT_TITLE
