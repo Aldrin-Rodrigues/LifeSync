@@ -109,6 +109,30 @@ tradeoff is stated plainly in §5 under *Network and privacy posture*.
 token; both new secrets slot into it. The bearer token and server URL are
 removed.
 
+**The build that goes on the phone must be a signed release build**, not the
+debug APK (decided 2026-08-31). `EncryptedSharedPreferences` protects the
+keys at rest, not against a debugger running as the app's own uid: a
+`debuggable` build lets anyone with the unlocked phone and USB debugging
+`run-as com.lifesync`, pull `lifesync.db`, and read the *decrypted* Gemini key
+and Sheets service-account private key. Release signing is configured from a
+gitignored `android/keystore.properties`; with no such file the release build
+assembles unsigned and therefore refuses to install, rather than silently
+falling back to the debug key.
+
+Two consequences of sideloading, both accepted:
+
+- **Losing the keystore costs a fresh install**, because Android will not
+  upgrade an app in place across a signature change. Uninstalling wipes Room,
+  and `allowBackup="false"` means there is no restore. Raw entries, meals and
+  sets survive in Sheets; **routines are lost** (they are exported nowhere) and
+  **both streaks reset to zero**, since `StreakCalculator` reads `raw_entries`
+  from Room and nothing imports Sheets back. Accepted 2026-08-31 — see §6,
+  where routine backup remains open.
+- **Entry text and macros are logged only in debug builds.** logcat is
+  readable over adb by anyone holding the phone, so `GeminiExtractor` logs
+  sizes and outcomes in release and the content itself only under
+  `BuildConfig.DEBUG`.
+
 ### 2.2 Connectivity — none required
 
 The finished design has no VPN, no mesh, no tunnel, no reverse proxy. The app

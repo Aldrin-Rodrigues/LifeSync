@@ -1,28 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  Cleartext HTTP is denied by default and allowed only for the emulator's
-  host-loopback alias.
+  Release posture: cleartext HTTP is denied outright.
 
-  Real devices reach the server through Tailscale Funnel over HTTPS, so
-  they must never need cleartext: allowing it globally would mean a
-  mistyped or downgraded http:// server URL silently puts the bearer token
-  on the wire in plaintext. The emulator is the exception — it talks to
-  plain uvicorn on the host via 10.0.2.2, where there is no TLS to have.
+  The app talks to exactly two hosts, both HTTPS — the Gemini API and the
+  Sheets API. Nothing it does has a plaintext fallback, so there is no reason
+  for a phone to ever open an http:// connection, and denying it globally means
+  a mistyped or downgraded URL fails loudly instead of putting an API key on
+  the wire in the clear.
 
-  If the phone is ever moved onto the tailnet proper (tailscale serve, or a
-  direct 100.x address) and served without TLS, add that host here rather
-  than re-opening the base config.
+  The loopback exceptions the emulator and MockWebServer need live in
+  src/debug/res/xml/network_security_config.xml, which replaces this file in
+  debug builds only.
 -->
 <network-security-config>
     <base-config cleartextTrafficPermitted="false" />
-
-    <domain-config cleartextTrafficPermitted="true">
-        <!-- The emulator's alias for the host machine's loopback interface. -->
-        <domain includeSubdomains="false">10.0.2.2</domain>
-        <!-- MockWebServer in SyncWorkerTest, which serves plain HTTP. Loopback
-             traffic never leaves the device, so this costs nothing on a real
-             phone. -->
-        <domain includeSubdomains="false">127.0.0.1</domain>
-        <domain includeSubdomains="false">localhost</domain>
-    </domain-config>
 </network-security-config>

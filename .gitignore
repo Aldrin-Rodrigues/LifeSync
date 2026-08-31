@@ -54,3 +54,9 @@ docs/To_Dos.md
 # Local Gemini API key for the live extraction test (never commit)
 gemini-key.local
 android/gemini-key.local
+
+# Release signing. The keystore and its passwords never leave this machine;
+# losing them only costs a fresh install (accepted 2026-08-31).
+android/keystore.properties
+android/keystore/
+*.jks

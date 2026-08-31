@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -20,8 +22,33 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    // Release signing, read from a gitignored keystore.properties so no
+    // password is ever committed. Absent (a fresh clone, CI), the release build
+    // still assembles — unsigned, and therefore not installable, which is the
+    // honest outcome rather than a silent fallback to the debug key.
+    val keystoreProperties = Properties()
+    val keystorePropertiesFile = rootProject.file("keystore.properties")
+    if (keystorePropertiesFile.exists()) {
+        keystorePropertiesFile.inputStream().use { keystoreProperties.load(it) }
+    }
+
+    signingConfigs {
+        if (keystoreProperties.isNotEmpty()) {
+            create("release") {
+                storeFile = rootProject.file(keystoreProperties.getProperty("storeFile"))
+                storePassword = keystoreProperties.getProperty("storePassword")
+                keyAlias = keystoreProperties.getProperty("keyAlias")
+                keyPassword = keystoreProperties.getProperty("keyPassword")
+            }
+        }
+    }
+
     buildTypes {
         release {
+            // The APK is sideloaded, so the signature is what stops a tampered
+            // build installing over this one — and, being non-debuggable, what
+            // keeps `run-as` away from the decrypted Gemini and Sheets keys.
+            signingConfig = signingConfigs.findByName("release")
             isMinifyEnabled = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
@@ -38,6 +65,8 @@ android {
 
     buildFeatures {
         compose = true
+        // BuildConfig.DEBUG gates logging of entry text and macros.
+        buildConfig = true
     }
 
     composeOptions {

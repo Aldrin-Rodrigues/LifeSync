@@ -1,6 +1,7 @@
 package com.lifesync.parse
 
 import android.util.Log
+import com.lifesync.BuildConfig
 import com.lifesync.data.EntryType
 import java.io.IOException
 import java.util.concurrent.TimeUnit
@@ -54,11 +55,16 @@ class GeminiExtractor(
             if (photoJpeg == null) FOOD_SYSTEM_PROMPT else FOOD_SYSTEM_PROMPT + FOOD_PHOTO_PROMPT_SUFFIX
         // Whether the image actually made it into the payload isn't visible
         // from the stored entry — photoUri only says one was attached.
+        //
+        // The entry text itself is logged only in debug builds. logcat is
+        // readable over adb by anyone with the phone, and what you ate is not
+        // something a release build should be leaving in the system log.
         Log.i(
             TAG,
             "extract food: photo=" + (photoJpeg?.let { "${it.size} bytes" } ?: "none") +
-                ", text=\"$rawText\"",
+                ", text=${rawText.length} chars",
         )
+        if (BuildConfig.DEBUG) Log.i(TAG, "extract food text: \"$rawText\"")
         val json = generate(rawText, prompt, ExtractionSchema.FOOD, photoJpeg)
         return try {
             ExtractedMeal(
@@ -67,7 +73,10 @@ class GeminiExtractor(
                 proteinG = json.getDouble("protein_g"),
                 carbsG = json.getDouble("carbs_g"),
                 fatG = json.getDouble("fat_g"),
-            ).also { Log.i(TAG, "extracted: $it") }
+            ).also {
+                // Same reasoning: the description and macros are health data.
+                if (BuildConfig.DEBUG) Log.i(TAG, "extracted: $it") else Log.i(TAG, "extracted ok")
+            }
         } catch (e: JSONException) {
             throw ExtractionError("Model output failed schema validation: ${e.message}", json.toString(), e)
         }

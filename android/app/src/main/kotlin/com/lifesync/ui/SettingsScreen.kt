@@ -42,8 +42,6 @@ import com.lifesync.ui.theme.NocturneColors
 /** Everything SettingsScreen reads and writes. Grouped so adding a field
  *  doesn't widen the callback signature. */
 data class SettingsValues(
-    val serverUrl: String = "",
-    val token: String = "",
     val geminiApiKey: String = "",
     val sheetsServiceAccountJson: String = "",
     val sheetsSpreadsheetId: String = "",
@@ -55,8 +53,6 @@ fun SettingsScreen(
     onBack: () -> Unit,
     onSave: (SettingsValues) -> Unit,
 ) {
-    var serverUrl by remember { mutableStateOf(initial.serverUrl) }
-    var token by remember { mutableStateOf(initial.token) }
     var geminiApiKey by remember { mutableStateOf(initial.geminiApiKey) }
     var serviceAccountJson by remember { mutableStateOf(initial.sheetsServiceAccountJson) }
     var spreadsheetId by remember { mutableStateOf(initial.sheetsSpreadsheetId) }
@@ -120,26 +116,6 @@ fun SettingsScreen(
                     "then grants access to nothing else.",
             )
 
-            SectionLabel("SYNC SERVER (LEGACY)")
-            OutlinedTextField(
-                value = serverUrl,
-                onValueChange = { serverUrl = it },
-                label = { Text("Server URL") },
-                placeholder = { Text("https://laptop.tailnet.ts.net:8000") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-                colors = fieldColors(),
-            )
-            SecretField(
-                value = token,
-                onValueChange = { token = it },
-                label = "Bearer token",
-            )
-            Hint(
-                "The laptop sync path, retained until the on-device pipeline ships. " +
-                    "Saving triggers an immediate sync of any unsynced entries.",
-            )
-
             Hint("All values are stored encrypted on-device (EncryptedSharedPreferences).")
         }
 
@@ -148,8 +124,6 @@ fun SettingsScreen(
                 onClick = {
                     onSave(
                         SettingsValues(
-                            serverUrl = serverUrl.trim(),
-                            token = token.trim(),
                             geminiApiKey = geminiApiKey.trim(),
                             // Not trimmed to a single line: a pasted key file is
                             // multi-line JSON and must survive intact.

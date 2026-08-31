@@ -301,8 +301,6 @@ class MainActivity : ComponentActivity() {
                             is Screen.Settings -> {
                                 SettingsScreen(
                                     initial = SettingsValues(
-                                        serverUrl = credentials.serverUrl.orEmpty(),
-                                        token = credentials.token.orEmpty(),
                                         geminiApiKey = credentials.geminiApiKey.orEmpty(),
                                         sheetsServiceAccountJson =
                                             credentials.sheetsServiceAccountJson.orEmpty(),
@@ -311,8 +309,6 @@ class MainActivity : ComponentActivity() {
                                     ),
                                     onBack = { screen = Screen.Home },
                                     onSave = { values ->
-                                        credentials.serverUrl = values.serverUrl
-                                        credentials.token = values.token
                                         credentials.geminiApiKey = values.geminiApiKey
                                         credentials.sheetsServiceAccountJson =
                                             values.sheetsServiceAccountJson

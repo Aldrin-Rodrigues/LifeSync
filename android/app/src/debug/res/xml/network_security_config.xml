@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Debug builds only — this file replaces the main one at merge time, so none of
+  these exceptions can reach the APK that goes on the phone.
+
+  Two callers need plaintext, and neither exists outside development:
+  the emulator reaching a service on the host, and MockWebServer in the
+  instrumented tests. Loopback traffic never leaves the device either way.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false" />
+
+    <domain-config cleartextTrafficPermitted="true">
+        <!-- The emulator's alias for the host machine's loopback interface. -->
+        <domain includeSubdomains="false">10.0.2.2</domain>
+        <!-- MockWebServer in the instrumented tests, which serves plain HTTP. -->
+        <domain includeSubdomains="false">127.0.0.1</domain>
+        <domain includeSubdomains="false">localhost</domain>
+    </domain-config>
+</network-security-config>
