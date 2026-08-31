@@ -11,8 +11,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -28,6 +31,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -82,13 +88,10 @@ fun SettingsScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             SectionLabel("GEMINI")
-            OutlinedTextField(
+            SecretField(
                 value = geminiApiKey,
                 onValueChange = { geminiApiKey = it },
-                label = { Text("API key") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-                colors = fieldColors(),
+                label = "API key",
             )
             Hint(
                 "Used to parse entries into macros. Keep billing disabled on the " +
@@ -104,15 +107,13 @@ fun SettingsScreen(
                 modifier = Modifier.fillMaxWidth(),
                 colors = fieldColors(),
             )
-            OutlinedTextField(
+            SecretField(
                 value = serviceAccountJson,
                 onValueChange = { serviceAccountJson = it },
-                label = { Text("Service account JSON") },
-                placeholder = { Text("Paste the whole key file") },
+                label = "Service account JSON",
+                placeholder = "Paste the whole key file",
                 minLines = 3,
                 maxLines = 6,
-                modifier = Modifier.fillMaxWidth(),
-                colors = fieldColors(),
             )
             Hint(
                 "Share only this one spreadsheet with the service account — the key " +
@@ -129,13 +130,10 @@ fun SettingsScreen(
                 modifier = Modifier.fillMaxWidth(),
                 colors = fieldColors(),
             )
-            OutlinedTextField(
+            SecretField(
                 value = token,
                 onValueChange = { token = it },
-                label = { Text("Bearer token") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-                colors = fieldColors(),
+                label = "Bearer token",
             )
             Hint(
                 "The laptop sync path, retained until the on-device pipeline ships. " +
@@ -167,6 +165,47 @@ fun SettingsScreen(
             }
         }
     }
+}
+
+/**
+ * A credential field. Masked by default so a key stays hidden once entered —
+ * these are re-displayed from storage every time Settings opens, and the screen
+ * is a shoulder-surfing surface. The eye toggle exists because the values are
+ * long and pasted, and a typo is otherwise invisible.
+ */
+@Composable
+private fun SecretField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    label: String,
+    placeholder: String? = null,
+    minLines: Int = 1,
+    maxLines: Int = 1,
+) {
+    var revealed by remember { mutableStateOf(false) }
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        label = { Text(label) },
+        placeholder = placeholder?.let { { Text(it) } },
+        singleLine = minLines == 1 && maxLines == 1,
+        minLines = minLines,
+        maxLines = maxLines,
+        visualTransformation =
+            if (revealed) VisualTransformation.None else PasswordVisualTransformation(),
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+        trailingIcon = {
+            IconButton(onClick = { revealed = !revealed }) {
+                Icon(
+                    if (revealed) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                    contentDescription = if (revealed) "Hide $label" else "Show $label",
+                    tint = NocturneColors.Neutral500,
+                )
+            }
+        },
+        modifier = Modifier.fillMaxWidth(),
+        colors = fieldColors(),
+    )
 }
 
 @Composable
