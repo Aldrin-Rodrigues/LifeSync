@@ -57,7 +57,22 @@ interface SetEntryDao {
     /** Drives the resume card's "N sets logged" without a manual refresh. */
     @Query("SELECT COUNT(*) FROM set_entries se JOIN session_exercises sx ON sx.id = se.sessionExerciseId WHERE sx.sessionId = :sessionId")
     fun observeCountForSession(sessionId: Long): Flow<Int>
+
+    /** Drives the History tab's muscle-group heatmap — one row per completed set. */
+    @Query(
+        """
+        SELECT se.completedAt AS completedAt, e.muscleGroup AS muscleGroup
+        FROM set_entries se
+        JOIN session_exercises sx ON sx.id = se.sessionExerciseId
+        JOIN exercises e ON e.id = sx.exerciseId
+        WHERE se.completedAt >= :since
+        """,
+    )
+    fun observeMuscleGroupsSince(since: java.time.Instant): Flow<List<SetMuscleGroupRow>>
 }
+
+/** Projection for the History tab's muscle-group heatmap. */
+data class SetMuscleGroupRow(val completedAt: java.time.Instant, val muscleGroup: MuscleGroup)
 
 /** Projection for the Workout Sets export. */
 data class ExportedSetRow(

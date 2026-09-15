@@ -126,6 +126,14 @@ class MainActivity : ComponentActivity() {
             // At most one workout runs at a time; if several are somehow open,
             // the oldest is the one offered for resume.
             val weightEntries by db.bodyWeightDao().observeAll().collectAsState(initial = emptyList())
+            // Recomputed each recomposition, same as `today` elsewhere — cheap,
+            // and only crosses a day boundary while the app sits open.
+            val historyWindowStart = LocalDate.now(zone)
+                .minusDays((HISTORY_WINDOW_DAYS - 1).toLong())
+                .atStartOfDay(zone)
+                .toInstant()
+            val muscleGroupSets by db.setEntryDao().observeMuscleGroupsSince(historyWindowStart)
+                .collectAsState(initial = emptyList())
             val activeSessions by db.workoutSessionDao().observeActive()
                 .collectAsState(initial = emptyList())
             val activeSession = activeSessions.firstOrNull()
@@ -217,6 +225,7 @@ class MainActivity : ComponentActivity() {
                                     meals = meals,
                                     entries = entries,
                                     weightEntries = weightEntries,
+                                    muscleGroupSets = muscleGroupSets,
                                     onBack = { screen = Screen.Home },
                                     zone = zone,
                                 )

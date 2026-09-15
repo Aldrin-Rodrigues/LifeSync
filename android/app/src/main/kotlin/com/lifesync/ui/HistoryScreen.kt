@@ -24,6 +24,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -35,7 +36,9 @@ import androidx.compose.ui.unit.sp
 import com.lifesync.data.BodyWeightEntry
 import com.lifesync.data.EntryType
 import com.lifesync.data.Meal
+import com.lifesync.data.MuscleGroup
 import com.lifesync.data.RawEntry
+import com.lifesync.data.SetMuscleGroupRow
 import com.lifesync.ui.theme.NocturneColors
 import java.time.LocalDate
 import java.time.ZoneId
@@ -44,8 +47,6 @@ import kotlin.math.roundToInt
 
 /** Number of trailing calendar days (including today) the History tab covers. */
 const val HISTORY_WINDOW_DAYS = 10
-
-private enum class DayActivity { WORKOUT, REST, NONE }
 
 /**
  * Read-only rollups of the last [HISTORY_WINDOW_DAYS] days. Built from the same
@@ -57,6 +58,7 @@ fun HistoryScreen(
     meals: List<Meal>,
     entries: List<RawEntry>,
     weightEntries: List<BodyWeightEntry>,
+    muscleGroupSets: List<SetMuscleGroupRow>,
     onBack: () -> Unit,
     zone: ZoneId = ZoneId.systemDefault(),
 ) {
@@ -73,14 +75,15 @@ fun HistoryScreen(
         )
     }
 
-    val activityByDay = days.map { day ->
-        val dayEntries = entries.filter { it.loggedAt.atZone(zone).toLocalDate() == day }
-        when {
-            dayEntries.any { it.entryType == EntryType.WORKOUT } -> DayActivity.WORKOUT
-            dayEntries.any { it.entryType == EntryType.REST } -> DayActivity.REST
-            else -> DayActivity.NONE
-        }
-    }
+    val restDays = entries
+        .asSequence()
+        .filter { it.entryType == EntryType.REST }
+        .map { it.loggedAt.atZone(zone).toLocalDate() }
+        .toSet()
+
+    val setsByDayAndMuscle = muscleGroupSets
+        .groupBy { it.completedAt.atZone(zone).toLocalDate() }
+        .mapValues { (_, rows) -> rows.groupingBy { it.muscleGroup }.eachCount() }
 
     // Weight is logged skippably, at most once per workout, so a day can have
     // zero or several readings — the last one taken that day represents it.
@@ -134,10 +137,12 @@ fun HistoryScreen(
                 .background(NocturneColors.Surface, RoundedCornerShape(14.dp))
                 .padding(16.dp),
         ) {
-            Text("WORKOUTS · ACTIVITY", fontSize = 11.sp, letterSpacing = 0.8.sp, color = NocturneColors.Neutral400)
-            WorkoutActivityStrip(
+            Text("WORKOUTS · MUSCLE GROUPS", fontSize = 11.sp, letterSpacing = 0.8.sp, color = NocturneColors.Neutral400)
+            MuscleGroupHeatmap(
                 days = days,
-                activityByDay = activityByDay,
+                setsByDayAndMuscle = setsByDayAndMuscle,
+                restDays = restDays,
+                zone = zone,
                 modifier = Modifier.padding(top = 12.dp),
             )
         }
@@ -323,37 +328,85 @@ private fun WeightTrendChart(
     }
 }
 
-/** One chip per day: filled = workout logged, outlined = rest day logged, empty = neither. */
+private val HEATMAP_ROW_HEIGHT = 20.dp
+private val HEATMAP_LABEL_WIDTH = 64.dp
+
+/**
+ * Rows are muscle groups (plus a trailing "Rest" row), columns are days.
+ * A cell's opacity scales with that day's set count for that muscle group,
+ * shared across the whole grid so cross-day/cross-group comparison is
+ * meaningful — a lightly-shaded cell really did mean fewer sets, not just a
+ * different row's scale.
+ */
 @Composable
-private fun WorkoutActivityStrip(
+private fun MuscleGroupHeatmap(
     days: List<LocalDate>,
-    activityByDay: List<DayActivity>,
+    setsByDayAndMuscle: Map<LocalDate, Map<MuscleGroup, Int>>,
+    restDays: Set<LocalDate>,
+    zone: ZoneId,
     modifier: Modifier = Modifier,
 ) {
-    val dayLabelFormat = DateTimeFormatter.ofPattern("d")
-    Row(modifier = modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        days.zip(activityByDay).forEach { (day, activity) ->
-            Column(
-                modifier = Modifier.weight(1f),
-                horizontalAlignment = Alignment.CenterHorizontally,
+    val muscleGroups = MuscleGroup.entries
+    val maxCount = setsByDayAndMuscle.values.flatMap { it.values }.maxOrNull()?.takeIf { it > 0 } ?: 1
+    val rowLabels = muscleGroups.map { it.label } + "Rest"
+
+    Column(modifier = modifier.fillMaxWidth()) {
+        Row {
+            Column(modifier = Modifier.width(HEATMAP_LABEL_WIDTH)) {
+                rowLabels.forEach { label ->
+                    Text(
+                        label,
+                        modifier = Modifier.height(HEATMAP_ROW_HEIGHT),
+                        fontSize = 10.sp,
+                        color = NocturneColors.Neutral500,
+                    )
+                }
+            }
+            Canvas(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(HEATMAP_ROW_HEIGHT * rowLabels.size),
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(22.dp)
-                        .background(
-                            when (activity) {
-                                DayActivity.WORKOUT -> NocturneColors.Accent
-                                DayActivity.REST -> NocturneColors.Accent900
-                                DayActivity.NONE -> NocturneColors.Neutral900
-                            },
-                            CircleShape,
-                        ),
-                )
+                val colWidth = size.width / days.size
+                val rowHeight = size.height / rowLabels.size
+                val gap = 3f
+
+                days.forEachIndexed { col, day ->
+                    val daySets = setsByDayAndMuscle[day].orEmpty()
+                    muscleGroups.forEachIndexed { row, muscleGroup ->
+                        val count = daySets[muscleGroup] ?: 0
+                        val color = if (count > 0) {
+                            NocturneColors.Accent.copy(alpha = 0.3f + 0.7f * (count.toFloat() / maxCount))
+                        } else {
+                            NocturneColors.Neutral900
+                        }
+                        drawRoundRect(
+                            color = color,
+                            topLeft = Offset(col * colWidth + gap / 2, row * rowHeight + gap / 2),
+                            size = Size(colWidth - gap, rowHeight - gap),
+                            cornerRadius = CornerRadius(3f, 3f),
+                        )
+                    }
+                    val restRow = muscleGroups.size
+                    val restColor = if (day in restDays) NocturneColors.Accent900 else NocturneColors.Neutral900
+                    drawRoundRect(
+                        color = restColor,
+                        topLeft = Offset(col * colWidth + gap / 2, restRow * rowHeight + gap / 2),
+                        size = Size(colWidth - gap, rowHeight - gap),
+                        cornerRadius = CornerRadius(3f, 3f),
+                    )
+                }
+            }
+        }
+        Row(modifier = Modifier.padding(start = HEATMAP_LABEL_WIDTH)) {
+            val dayLabelFormat = DateTimeFormatter.ofPattern("d")
+            days.forEach { day ->
                 Text(
                     dayLabelFormat.format(day),
+                    modifier = Modifier.weight(1f).padding(top = 4.dp),
+                    textAlign = TextAlign.Center,
                     fontSize = 9.sp,
-                    color = NocturneColors.Neutral600,
-                    modifier = Modifier.padding(top = 4.dp),
+                    color = if (day == LocalDate.now(zone)) NocturneColors.Accent300 else NocturneColors.Neutral600,
                 )
             }
         }
