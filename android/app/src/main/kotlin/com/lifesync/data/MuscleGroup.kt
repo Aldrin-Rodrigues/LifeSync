@@ -11,4 +11,5 @@ enum class MuscleGroup(val wireValue: String, val label: String) {
     LEGS("legs", "Legs"),
     SHOULDERS("shoulders", "Shoulders"),
     ARMS("arms", "Arms"),
+    CORE("core", "Core"),
 }
