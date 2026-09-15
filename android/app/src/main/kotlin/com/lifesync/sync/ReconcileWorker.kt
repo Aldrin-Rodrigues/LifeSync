@@ -257,6 +257,14 @@ class ReconcileWorker internal constructor(
             progressed = true
         }
 
+        val bodyWeights = db.bodyWeightDao().getUnexported()
+        if (bodyWeights.isNotEmpty()) {
+            exporter.exportBodyWeights(bodyWeights)
+            val at = deps.now()
+            bodyWeights.forEach { db.bodyWeightDao().markExported(it.id, at) }
+            progressed = true
+        }
+
         exporter.exportDailySummary(
             com.lifesync.data.DailySummaryCalculator.all(
                 allEntries,

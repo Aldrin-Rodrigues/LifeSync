@@ -17,6 +17,10 @@ the analytics surface. No laptop, no server, no monthly bills.
 > and sets — a Hevy-style tracker — and the free-text workout parse path is
 > deleted, not retained. Food is unaffected. See §2.7.
 
+> **Revised 2026-09-15 (§2.6, §2.8, §3, §5).** Adds skippable post-workout
+> body-weight logging — a sixth exporter-owned tab, not a streak input. See
+> §2.8.
+
 ---
 
 ## 1. System diagram
@@ -285,9 +289,14 @@ token it replaces.
 
 #### Exporter-owned tabs vs. your analytics tabs
 
-Five tabs are written by the exporter and **must never be hand-edited**:
-**Raw Entries**, **Meals**, **Workout Sets**, **Daily Totals**,
-**Streak State**.
+Six tabs are written by the exporter and **must never be hand-edited**:
+**Raw Entries**, **Meals**, **Workout Sets**, **Body Weight**,
+**Daily Totals**, **Streak State**.
+
+**Body Weight** (2026-09-15) is append-only like Meals and Workout Sets, but
+keyed on its own idempotency key rather than a parent `raw_entries` row's — a
+weight reading has no parent entry, since it never touches the parse path or
+the streak counters. See §2.8.
 
 **Workout Sets** replaces the old **Workouts** tab (2026-08-31). The old tab
 held one row per Gemini-parsed workout (`exercise, sets, reps, weight_kg,
@@ -319,7 +328,7 @@ Two consequences:
   chart you want today forecloses the one you want next year.
 
 Volume is not a constraint: Sheets caps at 10M cells; ~5 entries/day across
-five tabs is decades of headroom.
+six tabs is decades of headroom.
 
 **Port with care.** `_sync_daily_summary` in the old `reporting/sheets.py` is
 not trivial code — it upserts by date to keep write volume flat, and carries
@@ -422,6 +431,37 @@ Two closers, both cheap:
 
 ---
 
+### 2.8 Body weight logging (2026-09-15)
+
+Weighing in right after a workout is a habit worth capturing, but it is
+purely informational — nothing on the Home screen, the widget, or the
+streak counters reads it. It gets its own table and its own export tab
+rather than riding on `raw_entries` or the workout tables.
+
+**Shown once, after Finish, never after Discard.** There is nothing to weigh
+in against a workout that was thrown away. The prompt is skippable — a hard
+blocker here would break the invariant that nothing in the feedback loop may
+block (§5) — and a hardware-back press is treated as Skip, not as "go back
+and finish again."
+
+**No streak or raw_entries coupling, by design.** The alternative — folding
+it into the same `raw_entries` row a session already writes — was rejected:
+it would make the workout-streak carrier also carry an unrelated metric,
+complicating `StreakCalculator` and the `Daily Totals` derivation for a
+value neither of them needs. A standalone `BodyWeightEntry` keeps the
+workout tables' meaning unchanged.
+
+**Its own idempotency key**, not a join to the session's. Meals and
+Workout Sets both key on their parent `raw_entries` row because they cannot
+exist without one; a body-weight entry can — a future non-workout weigh-in
+is not precluded by this shape. `sessionId` is retained as context only, and
+goes `NULL` on discard rather than cascading the reading away (§3).
+
+**Kilograms only, v1.** Matches `SetEntry.weightKg`'s existing convention and
+needs no unit-preference UI. A units toggle is deferred, not designed around.
+
+---
+
 ## 3. Data model (Room entities)
 
 ```kotlin
@@ -516,6 +556,17 @@ data class SetEntry(
   val weightKg: Double?,     // NULL = bodyweight, distinct from 0.0
   val reps: Int,
   val completedAt: Instant,
+)
+
+// STORED — one per weigh-in. No raw_entries row; not a streak input (§2.8).
+@Entity(tableName = "body_weight_entries")
+data class BodyWeightEntry(
+  @PrimaryKey(autoGenerate = true) val id: Long = 0,
+  val idempotencyKey: String,
+  val weightKg: Double,
+  val loggedAt: Instant,
+  val sessionId: Long?,      // context only; NULL on session discard
+  val exportedAt: Instant? = null,
 )
 ```
 
@@ -775,6 +826,15 @@ row (§2.7). Streak credit lands when a session *starts*.
   than quietly retained. What is genuinely gained: nothing listens for
   inbound connections, so the Certificate-Transparency exposure and
   bearer-token-only access control described in §8 are gone entirely.
+
+### Post-workout weight logging (2026-09-15)
+
+- **Skippable, shown only after Finish** — never after Discard, and a
+  hardware back press counts as Skip (§2.8).
+- **No streak or `raw_entries` coupling.** A standalone table and export tab,
+  not a rider on the session's existing row.
+- **Kilograms only** — matches `SetEntry.weightKg`; a units toggle is
+  deferred.
 
 ---
 

@@ -1,5 +1,6 @@
 package com.lifesync.sheets
 
+import com.lifesync.data.BodyWeightEntry
 import com.lifesync.data.DailySummary
 import com.lifesync.data.Meal
 import com.lifesync.data.RawEntry
@@ -17,6 +18,8 @@ internal interface SheetsExport {
 
     /** One closed session's sets, appended as a single batch. */
     fun exportWorkoutSets(sets: List<ExportableSet>)
+
+    fun exportBodyWeights(entries: List<BodyWeightEntry>)
 
     fun exportDailySummary(summaries: List<DailySummary>)
 

@@ -18,8 +18,9 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         WorkoutSession::class,
         SessionExercise::class,
         SetEntry::class,
+        BodyWeightEntry::class,
     ],
-    version = 4,
+    version = 5,
     exportSchema = true,
 )
 @TypeConverters(Converters::class)
@@ -32,6 +33,7 @@ abstract class LifeSyncDatabase : RoomDatabase() {
     abstract fun workoutSessionDao(): WorkoutSessionDao
     abstract fun sessionExerciseDao(): SessionExerciseDao
     abstract fun setEntryDao(): SetEntryDao
+    abstract fun bodyWeightDao(): BodyWeightDao
 
     companion object {
         @Volatile private var instance: LifeSyncDatabase? = null
@@ -240,6 +242,37 @@ abstract class LifeSyncDatabase : RoomDatabase() {
             }
         }
 
+        // Adds body-weight logging (architecture.md §2.8). sessionId is
+        // nullable and SET_NULL on delete: only an active session can be
+        // deleted (§5), and a weight already logged against it must outlive
+        // that discard.
+        internal val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS body_weight_entries (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        idempotencyKey TEXT NOT NULL,
+                        weightKg REAL NOT NULL,
+                        loggedAt INTEGER NOT NULL,
+                        sessionId INTEGER,
+                        exportedAt INTEGER,
+                        FOREIGN KEY(sessionId) REFERENCES workout_sessions(id)
+                            ON UPDATE NO ACTION ON DELETE SET NULL
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS index_body_weight_entries_idempotencyKey " +
+                        "ON body_weight_entries(idempotencyKey)",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS index_body_weight_entries_sessionId " +
+                        "ON body_weight_entries(sessionId)",
+                )
+            }
+        }
+
         /**
          * Seeds a database created from scratch — a fresh install, a restore,
          * or connectedAndroidTest, which wipes app data on every run. The
@@ -259,7 +292,7 @@ abstract class LifeSyncDatabase : RoomDatabase() {
          */
         internal fun builder(context: Context, name: String) =
             Room.databaseBuilder(context.applicationContext, LifeSyncDatabase::class.java, name)
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                 .addCallback(SEED_CALLBACK)
 
         fun getInstance(context: Context): LifeSyncDatabase =

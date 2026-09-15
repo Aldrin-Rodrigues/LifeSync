@@ -1,12 +1,13 @@
 package com.lifesync.sheets
 
+import com.lifesync.data.BodyWeightEntry
 import com.lifesync.data.DailySummary
 import com.lifesync.data.Meal
 import com.lifesync.data.RawEntry
 import com.lifesync.data.StreakCalculator
 
 /**
- * Writes the five exporter-owned tabs (architecture.md §2.6).
+ * Writes the six exporter-owned tabs (architecture.md §2.6).
  *
  * Split so the reconcile worker can run each piece independently: the raw
  * export must not wait on Gemini (raw_text is the irreplaceable artifact),
@@ -54,6 +55,13 @@ internal class SheetsExporter(private val api: SheetsApi) : SheetsExport {
         if (sets.isEmpty()) return
         ensureTab(TabSchemas.WORKOUT_SETS, TabSchemas.WORKOUT_SETS_HEADER)
         api.appendRows(TabSchemas.WORKOUT_SETS, sets.map(TabSchemas::workoutSetRow))
+    }
+
+    /** Pass 3c. Append-only, keyed on its own idempotency key (architecture.md §2.8). */
+    override fun exportBodyWeights(entries: List<BodyWeightEntry>) {
+        if (entries.isEmpty()) return
+        ensureTab(TabSchemas.BODY_WEIGHT, TabSchemas.BODY_WEIGHT_HEADER)
+        api.appendRows(TabSchemas.BODY_WEIGHT, entries.map(TabSchemas::bodyWeightRow))
     }
 
     /**

@@ -425,6 +425,10 @@ private class FakeExporter(private val recorder: ReconcileWorkerTest.CallRecorde
         recorder.exportedSets += sets
     }
 
+    override fun exportBodyWeights(entries: List<com.lifesync.data.BodyWeightEntry>) {
+        recorder.calls += "exportBodyWeights"
+    }
+
     override fun exportDailySummary(summaries: List<DailySummary>) {
         recorder.calls += "exportDailySummary"
         if (recorder.dailySummaryFails) throw SheetsAuthError("daily totals unavailable")

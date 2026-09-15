@@ -1,5 +1,6 @@
 package com.lifesync.sheets
 
+import com.lifesync.data.BodyWeightEntry
 import com.lifesync.data.DailySummary
 import com.lifesync.data.Meal
 import com.lifesync.data.RawEntry
@@ -7,7 +8,7 @@ import com.lifesync.data.StreakCalculator
 import java.time.Instant
 
 /**
- * The five exporter-owned tabs (architecture.md §2.6).
+ * The six exporter-owned tabs (architecture.md §2.6).
  *
  * Column order and headers are a stable interface: the user's own analytics
  * tabs reference these ranges by formula, so reordering or renaming a column
@@ -26,6 +27,9 @@ internal object TabSchemas {
     // that shape can't express without either losing data or silently
     // redefining weight_kg under an unchanged header (architecture.md §2.6).
     const val WORKOUT_SETS = "Workout Sets"
+    // Keyed on its own idempotency key, not the session's — it has no parent
+    // raw_entries row (architecture.md §2.8).
+    const val BODY_WEIGHT = "Body Weight"
     // Deliberately not "Daily Summary"/"Streaks": those tabs already exist in
     // the spreadsheet, written by the laptop exporter, and the app's Streaks
     // schema differs (no consecutive_gap_days, which is derived now). Distinct
@@ -49,6 +53,7 @@ internal object TabSchemas {
         "idempotency_key", "routine_name", "exercise", "set_number",
         "weight_kg", "reps", "completed_at",
     )
+    val BODY_WEIGHT_HEADER = listOf("idempotency_key", "weight_kg", "logged_at")
     val DAILY_SUMMARY_HEADER = listOf(
         "date", "total_calories", "total_protein_g", "workout_count",
         "rest_day", "food_streak_day", "workout_streak_day",
@@ -90,6 +95,12 @@ internal object TabSchemas {
         cell(row.weightKg),
         cell(row.reps),
         cell(row.completedAt),
+    )
+
+    fun bodyWeightRow(entry: BodyWeightEntry) = listOf(
+        entry.idempotencyKey,
+        cell(entry.weightKg),
+        cell(entry.loggedAt),
     )
 
     fun dailySummaryRow(summary: DailySummary) = listOf(

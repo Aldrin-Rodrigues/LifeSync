@@ -25,6 +25,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
 import androidx.room.withTransaction
+import com.lifesync.data.BodyWeightEntry
 import com.lifesync.data.EntryType
 import com.lifesync.data.LifeSyncDatabase
 import com.lifesync.data.MealType
@@ -43,6 +44,7 @@ import com.lifesync.data.WorkoutSession
 import com.lifesync.ui.workout.ActiveSessionScreen
 import com.lifesync.ui.workout.ActiveSessionSummary
 import com.lifesync.ui.workout.BuilderExercise
+import com.lifesync.ui.workout.PostWorkoutWeightScreen
 import com.lifesync.ui.workout.RoutineBuilderScreen
 import com.lifesync.ui.workout.RoutineSummary
 import com.lifesync.ui.workout.SessionExerciseUi
@@ -69,6 +71,8 @@ private sealed class Screen {
     data class RoutineBuilder(val routineId: Long?) : Screen()
 
     data class ActiveSession(val sessionId: Long) : Screen()
+
+    data class PostWorkoutWeight(val sessionId: Long) : Screen()
 }
 
 class MainActivity : ComponentActivity() {
@@ -121,6 +125,7 @@ class MainActivity : ComponentActivity() {
             val exerciseLibrary by db.exerciseDao().observeAll().collectAsState(initial = emptyList())
             // At most one workout runs at a time; if several are somehow open,
             // the oldest is the one offered for resume.
+            val weightEntries by db.bodyWeightDao().observeAll().collectAsState(initial = emptyList())
             val activeSessions by db.workoutSessionDao().observeActive()
                 .collectAsState(initial = emptyList())
             val activeSession = activeSessions.firstOrNull()
@@ -211,6 +216,7 @@ class MainActivity : ComponentActivity() {
                                 HistoryScreen(
                                     meals = meals,
                                     entries = entries,
+                                    weightEntries = weightEntries,
                                     onBack = { screen = Screen.Home },
                                     zone = zone,
                                 )
@@ -300,11 +306,40 @@ class MainActivity : ComponentActivity() {
                                     library = exerciseLibrary,
                                     routines = routines,
                                     onLeave = { screen = Screen.WorkoutHome },
-                                    onEnded = { message ->
+                                    onDiscarded = { message ->
                                         screen = Screen.Home
                                         toastMessage = message
                                         ReconcileScheduler.enqueueImmediate(applicationContext)
                                         lifecycleScope.launch { updateStreakWidgets(applicationContext) }
+                                    },
+                                    // Discarding skips straight home — there is nothing to
+                                    // weigh in against. Finishing detours through the
+                                    // weight prompt first (architecture.md §2.8).
+                                    onFinished = { screen = Screen.PostWorkoutWeight(current.sessionId) },
+                                )
+                            }
+
+                            is Screen.PostWorkoutWeight -> {
+                                fun backToHome(message: String) {
+                                    screen = Screen.Home
+                                    toastMessage = message
+                                    ReconcileScheduler.enqueueImmediate(applicationContext)
+                                    lifecycleScope.launch { updateStreakWidgets(applicationContext) }
+                                }
+                                PostWorkoutWeightScreen(
+                                    onSkip = { backToHome("Workout finished") },
+                                    onSave = { weightKg ->
+                                        lifecycleScope.launch {
+                                            db.bodyWeightDao().insert(
+                                                BodyWeightEntry(
+                                                    idempotencyKey = UUID.randomUUID().toString(),
+                                                    weightKg = weightKg,
+                                                    loggedAt = Instant.now(),
+                                                    sessionId = current.sessionId,
+                                                ),
+                                            )
+                                            backToHome("Workout finished — weight logged")
+                                        }
                                     },
                                 )
                             }
@@ -530,7 +565,8 @@ private fun ActiveSessionHost(
     library: List<com.lifesync.data.Exercise>,
     routines: List<Routine>,
     onLeave: () -> Unit,
-    onEnded: (String) -> Unit,
+    onDiscarded: (String) -> Unit,
+    onFinished: () -> Unit,
 ) {
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     val session by db.workoutSessionDao().observeById(sessionId).collectAsState(initial = null)
@@ -561,7 +597,7 @@ private fun ActiveSessionHost(
         onFinish = {
             scope.launch {
                 SessionCloser.close(db, sessionId, Instant.now())
-                onEnded("Workout finished")
+                onFinished()
             }
         },
         onDiscard = {
@@ -573,7 +609,7 @@ private fun ActiveSessionHost(
                     db.workoutSessionDao().discardActive(sessionId)
                     db.rawEntryDao().deleteById(open.rawEntryId)
                 }
-                onEnded("Workout discarded")
+                onDiscarded("Workout discarded")
             }
         },
         onCompleteSet = { sessionExerciseId, setNumber, weightKg, reps ->

@@ -7,6 +7,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.lifesync.data.LifeSyncDatabase.Companion.MIGRATION_1_2
 import com.lifesync.data.LifeSyncDatabase.Companion.MIGRATION_2_3
 import com.lifesync.data.LifeSyncDatabase.Companion.MIGRATION_3_4
+import com.lifesync.data.LifeSyncDatabase.Companion.MIGRATION_4_5
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertEquals as assertEq
 import org.junit.Assert.assertNull
@@ -243,6 +244,48 @@ class MigrationTest {
         } finally {
             fresh.close()
             context.deleteDatabase("fresh-seed-test.db")
+        }
+    }
+
+    // ── v4 -> v5: body-weight logging (architecture.md §2.8) ────────────────
+
+    @Test
+    fun migrate4To5CreatesEmptyBodyWeightTable() {
+        helper.createDatabase(TEST_DB, 4).close()
+
+        val db = helper.runMigrationsAndValidate(TEST_DB, 5, true, MIGRATION_4_5)
+
+        db.query("SELECT COUNT(*) FROM body_weight_entries").use {
+            it.moveToFirst()
+            assertEquals(0, it.getInt(0))
+        }
+    }
+
+    /** A weight logged against a session that is later discarded must survive, orphaned. */
+    @Test
+    fun migrate4To5NullsSessionIdWhenTheSessionIsDeleted() {
+        helper.createDatabase(TEST_DB, 4).use { db ->
+            db.execSQL(
+                "INSERT INTO raw_entries (idempotencyKey, entryType, rawText, loggedAt, synced, parseStatus) " +
+                    "VALUES ('w-1', 'workout', 'Push Day (in progress)', 1756296000000, 0, 'parsed')",
+            )
+            db.execSQL(
+                "INSERT INTO workout_sessions (routineId, rawEntryId, startedAt) VALUES (NULL, 1, 1756296000000)",
+            )
+        }
+
+        val db = helper.runMigrationsAndValidate(TEST_DB, 5, true, MIGRATION_4_5)
+        db.execSQL(
+            "INSERT INTO body_weight_entries (idempotencyKey, weightKg, loggedAt, sessionId) " +
+                "VALUES ('bw-1', 82.4, 1756296000000, 1)",
+        )
+
+        db.execSQL("DELETE FROM workout_sessions WHERE id = 1")
+
+        db.query("SELECT weightKg, sessionId FROM body_weight_entries").use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            assertEquals(82.4, cursor.getDouble(0), 0.001)
+            assertTrue("sessionId should be nulled, not the row deleted", cursor.isNull(1))
         }
     }
 

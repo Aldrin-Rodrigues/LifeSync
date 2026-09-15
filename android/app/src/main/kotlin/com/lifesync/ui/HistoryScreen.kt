@@ -27,10 +27,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.lifesync.data.BodyWeightEntry
 import com.lifesync.data.EntryType
 import com.lifesync.data.Meal
 import com.lifesync.data.RawEntry
@@ -38,6 +40,7 @@ import com.lifesync.ui.theme.NocturneColors
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import kotlin.math.roundToInt
 
 /** Number of trailing calendar days (including today) the History tab covers. */
 const val HISTORY_WINDOW_DAYS = 10
@@ -53,6 +56,7 @@ private enum class DayActivity { WORKOUT, REST, NONE }
 fun HistoryScreen(
     meals: List<Meal>,
     entries: List<RawEntry>,
+    weightEntries: List<BodyWeightEntry>,
     onBack: () -> Unit,
     zone: ZoneId = ZoneId.systemDefault(),
 ) {
@@ -76,6 +80,13 @@ fun HistoryScreen(
             dayEntries.any { it.entryType == EntryType.REST } -> DayActivity.REST
             else -> DayActivity.NONE
         }
+    }
+
+    // Weight is logged skippably, at most once per workout, so a day can have
+    // zero or several readings — the last one taken that day represents it.
+    val weightByDay = weightEntries.groupBy { it.loggedAt.atZone(zone).toLocalDate() }
+    val weightsForWindow = days.map { day ->
+        weightByDay[day]?.maxByOrNull { it.loggedAt }?.weightKg
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -137,15 +148,41 @@ fun HistoryScreen(
                 .padding(horizontal = 20.dp, vertical = 4.dp)
                 .background(NocturneColors.Surface, RoundedCornerShape(14.dp))
                 .padding(16.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Icon(
-                Icons.Filled.MonitorWeight,
-                contentDescription = null,
-                tint = NocturneColors.Neutral600,
-                modifier = Modifier.size(22.dp).padding(bottom = 4.dp),
-            )
-            Text("Weight tracking coming soon", fontSize = 12.sp, color = NocturneColors.Neutral500)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    Icons.Filled.MonitorWeight,
+                    contentDescription = null,
+                    tint = NocturneColors.Accent300,
+                    modifier = Modifier.size(14.dp),
+                )
+                Spacer(Modifier.size(6.dp))
+                Text("WEIGHT", fontSize = 11.sp, letterSpacing = 0.8.sp, color = NocturneColors.Neutral400)
+                Spacer(Modifier.weight(1f))
+                weightsForWindow.lastOrNull { it != null }?.let { latest ->
+                    Text(
+                        "${formatWeight(latest)} kg",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = NocturneColors.Accent300,
+                    )
+                }
+            }
+            if (weightsForWindow.count { it != null } < 2) {
+                Text(
+                    "Log a weight after a workout to start a trend line.",
+                    modifier = Modifier.padding(top = 12.dp, bottom = 4.dp),
+                    fontSize = 12.sp,
+                    color = NocturneColors.Neutral500,
+                )
+            } else {
+                WeightTrendChart(
+                    days = days,
+                    weightsForWindow = weightsForWindow,
+                    zone = zone,
+                    modifier = Modifier.padding(top = 12.dp),
+                )
+            }
         }
 
         Spacer(Modifier.height(16.dp))
@@ -218,6 +255,68 @@ private fun MacroBreakdownChart(
                     fontSize = 9.sp,
                     color = if (day == LocalDate.now(zone)) NocturneColors.Accent300 else NocturneColors.Neutral600,
                     modifier = Modifier.padding(top = 4.dp),
+                )
+            }
+        }
+    }
+}
+
+private fun formatWeight(kg: Double): String {
+    val rounded = (kg * 10).roundToInt() / 10.0
+    return if (rounded == rounded.toInt().toDouble()) rounded.toInt().toString() else "%.1f".format(rounded)
+}
+
+/**
+ * A line connecting each day that has a reading, skipping gaps rather than
+ * interpolating through them — a day with no reading is simply absent from
+ * the line, not zero.
+ */
+@Composable
+private fun WeightTrendChart(
+    days: List<LocalDate>,
+    weightsForWindow: List<Double?>,
+    zone: ZoneId,
+    modifier: Modifier = Modifier,
+) {
+    val present = weightsForWindow.filterNotNull()
+    val minWeight = present.min()
+    val maxWeight = present.max()
+    // A flat trend (or a single point) would otherwise divide by zero; pad the
+    // range so the line still has room to draw instead of collapsing to one
+    // edge of the chart.
+    val range = (maxWeight - minWeight).takeIf { it > 0.01 } ?: 1.0
+    val dayLabelFormat = DateTimeFormatter.ofPattern("d")
+
+    Column(modifier = modifier.fillMaxWidth()) {
+        Canvas(modifier = Modifier.fillMaxWidth().height(100.dp)) {
+            val stepX = if (days.size > 1) size.width / (days.size - 1) else 0f
+            val points = weightsForWindow.mapIndexedNotNull { index, weight ->
+                if (weight == null) return@mapIndexedNotNull null
+                val x = index * stepX
+                val y = size.height - ((weight - minWeight) / range).toFloat() * size.height
+                Offset(x, y)
+            }
+            points.zipWithNext().forEach { (a, b) ->
+                drawLine(
+                    color = NocturneColors.Accent300,
+                    start = a,
+                    end = b,
+                    strokeWidth = 4f,
+                    cap = StrokeCap.Round,
+                )
+            }
+            points.forEach { point ->
+                drawCircle(color = NocturneColors.Accent300, radius = 5f, center = point)
+            }
+        }
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            days.forEach { day ->
+                Text(
+                    dayLabelFormat.format(day),
+                    modifier = Modifier.weight(1f),
+                    textAlign = TextAlign.Center,
+                    fontSize = 9.sp,
+                    color = if (day == LocalDate.now(zone)) NocturneColors.Accent300 else NocturneColors.Neutral600,
                 )
             }
         }
