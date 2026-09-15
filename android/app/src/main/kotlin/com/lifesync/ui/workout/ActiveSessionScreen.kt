@@ -36,6 +36,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -53,6 +54,25 @@ import com.lifesync.data.Exercise
 import com.lifesync.data.MuscleGroup
 import com.lifesync.data.SetEntry
 import com.lifesync.ui.theme.NocturneColors
+
+/**
+ * Display-only input unit for the weight column. Storage stays `SetEntry.weightKg`
+ * (architecture.md) — this only governs how a typed number is interpreted and how
+ * a stored kg value is shown, converting at the UI boundary in both directions.
+ */
+private enum class WeightUnit { KG, LBS }
+
+private const val KG_PER_LB = 0.45359237
+
+private fun WeightUnit.label(): String = if (this == WeightUnit.LBS) "LBS" else "KG"
+
+private fun kgToDisplay(kg: Double, unit: WeightUnit): Double =
+    if (unit == WeightUnit.LBS) kg / KG_PER_LB else kg
+
+private fun displayToKg(value: Double, unit: WeightUnit): Double =
+    if (unit == WeightUnit.LBS) value * KG_PER_LB else value
+
+private fun displayWeight(kg: Double, unit: WeightUnit): String = trimWeight(kgToDisplay(kg, unit))
 
 /** One exercise in the running session, with whatever sets have been completed so far. */
 data class SessionExerciseUi(
@@ -96,6 +116,9 @@ fun ActiveSessionScreen(
     val extraRows = remember { mutableStateMapOf<Long, Int>() }
     var pickerOpen by remember { mutableStateOf(false) }
     var confirmDiscard by remember { mutableStateOf(false) }
+    // Input/display unit for the weight column. Storage and export stay kg
+    // (architecture.md) — this is a UI-only convenience, not persisted.
+    var weightUnit by rememberSaveable { mutableStateOf(WeightUnit.KG) }
 
     // ✕ and system Back agree: both leave the session running.
     BackHandler(onBack = onClose)
@@ -125,6 +148,10 @@ fun ActiveSessionScreen(
                     extraRows = extraRows[exercise.sessionExerciseId] ?: 0,
                     weightDrafts = weightDrafts,
                     repsDrafts = repsDrafts,
+                    weightUnit = weightUnit,
+                    onToggleWeightUnit = {
+                        weightUnit = if (weightUnit == WeightUnit.KG) WeightUnit.LBS else WeightUnit.KG
+                    },
                     onAddSet = {
                         extraRows[exercise.sessionExerciseId] =
                             (extraRows[exercise.sessionExerciseId] ?: 0) + 1
@@ -216,6 +243,8 @@ private fun ExerciseSection(
     extraRows: Int,
     weightDrafts: MutableMap<String, String>,
     repsDrafts: MutableMap<String, String>,
+    weightUnit: WeightUnit,
+    onToggleWeightUnit: () -> Unit,
     onAddSet: () -> Unit,
     onCompleteSet: (Long, Int, Double?, Int) -> Unit,
     onUncompleteSet: (Long, Int) -> Unit,
@@ -234,7 +263,7 @@ private fun ExerciseSection(
             Text(exercise.name, fontSize = 15.5.sp, fontWeight = FontWeight.Medium)
         }
 
-        SetHeaderRow()
+        SetHeaderRow(weightUnit = weightUnit, onToggleWeightUnit = onToggleWeightUnit)
 
         for (setNumber in 1..rowCount) {
             val entry = exercise.completed.firstOrNull { it.setNumber == setNumber }
@@ -242,7 +271,8 @@ private fun ExerciseSection(
             SetRow(
                 setNumber = setNumber,
                 entry = entry,
-                weightText = weightDrafts[key] ?: prefillWeight(exercise, setNumber),
+                weightUnit = weightUnit,
+                weightText = weightDrafts[key] ?: prefillWeight(exercise, setNumber, weightUnit),
                 repsText = repsDrafts[key] ?: prefillReps(exercise, setNumber),
                 onWeightChange = { weightDrafts[key] = it },
                 onRepsChange = { repsDrafts[key] = it },
@@ -250,16 +280,19 @@ private fun ExerciseSection(
                     if (entry != null) {
                         // Keep the values on screen after unchecking, so the row
                         // can be corrected and re-checked rather than retyped.
-                        weightDrafts[key] = entry.weightKg?.let(::trimWeight).orEmpty()
+                        weightDrafts[key] = entry.weightKg?.let { displayWeight(it, weightUnit) }.orEmpty()
                         repsDrafts[key] = entry.reps.toString()
                         onUncompleteSet(exercise.sessionExerciseId, setNumber)
                     } else {
                         val reps = (repsDrafts[key] ?: prefillReps(exercise, setNumber)).toIntOrNull()
                         if (reps != null && reps > 0) {
                             // Blank weight is bodyweight, which is NULL — a real
-                            // distinction from 0.0 (architecture.md §3).
-                            val weight = (weightDrafts[key] ?: prefillWeight(exercise, setNumber))
+                            // distinction from 0.0 (architecture.md §3). Typed value
+                            // is in whichever unit is selected; stored value is
+                            // always kg (architecture.md).
+                            val weight = (weightDrafts[key] ?: prefillWeight(exercise, setNumber, weightUnit))
                                 .trim().takeIf { it.isNotEmpty() }?.toDoubleOrNull()
+                                ?.let { displayToKg(it, weightUnit) }
                             onCompleteSet(exercise.sessionExerciseId, setNumber, weight, reps)
                         }
                     }
@@ -290,28 +323,35 @@ private fun ExerciseSection(
     }
 }
 
-/** `.sethead` — SET / KG / REPS over the grid. */
+/** `.sethead` — SET / KG|LBS / REPS over the grid. The weight unit doubles as a toggle. */
 @Composable
-private fun SetHeaderRow() {
+private fun SetHeaderRow(weightUnit: WeightUnit, onToggleWeightUnit: () -> Unit) {
     Row(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         HeaderCell("SET", Modifier.width(28.dp))
-        HeaderCell("KG", Modifier.weight(1f))
+        HeaderCell(
+            weightUnit.label(),
+            Modifier
+                .weight(1f)
+                .clip(RoundedCornerShape(4.dp))
+                .clickable(onClick = onToggleWeightUnit),
+            color = NocturneColors.Accent300,
+        )
         HeaderCell("REPS", Modifier.weight(1f))
         Spacer(Modifier.width(30.dp))
     }
 }
 
 @Composable
-private fun HeaderCell(text: String, modifier: Modifier) {
+private fun HeaderCell(text: String, modifier: Modifier, color: Color = NocturneColors.Neutral400) {
     Text(
         text,
         modifier = modifier,
         fontSize = 10.sp,
         letterSpacing = 0.8.sp,
-        color = NocturneColors.Neutral400,
+        color = color,
     )
 }
 
@@ -320,6 +360,7 @@ private fun HeaderCell(text: String, modifier: Modifier) {
 private fun SetRow(
     setNumber: Int,
     entry: SetEntry?,
+    weightUnit: WeightUnit,
     weightText: String,
     repsText: String,
     onWeightChange: (String) -> Unit,
@@ -345,7 +386,7 @@ private fun SetRow(
             color = NocturneColors.Neutral300,
         )
         SetCell(
-            value = entry?.weightKg?.let(::trimWeight) ?: if (done) "" else weightText,
+            value = entry?.weightKg?.let { displayWeight(it, weightUnit) } ?: if (done) "" else weightText,
             onChange = onWeightChange,
             enabled = !done,
             done = done,
@@ -460,8 +501,8 @@ private fun GhostBlockButton(
  * An unchecked row starts from the last set actually logged for this exercise,
  * which is what you usually repeat. Empty when there's nothing to copy.
  */
-private fun prefillWeight(exercise: SessionExerciseUi, setNumber: Int): String =
-    lastBefore(exercise, setNumber)?.weightKg?.let(::trimWeight).orEmpty()
+private fun prefillWeight(exercise: SessionExerciseUi, setNumber: Int, weightUnit: WeightUnit): String =
+    lastBefore(exercise, setNumber)?.weightKg?.let { displayWeight(it, weightUnit) }.orEmpty()
 
 private fun prefillReps(exercise: SessionExerciseUi, setNumber: Int): String =
     lastBefore(exercise, setNumber)?.reps?.toString().orEmpty()
