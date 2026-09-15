@@ -19,7 +19,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         SessionExercise::class,
         SetEntry::class,
     ],
-    version = 4,
+    version = 5,
     exportSchema = true,
 )
 @TypeConverters(Converters::class)
@@ -240,6 +240,15 @@ abstract class LifeSyncDatabase : RoomDatabase() {
             }
         }
 
+        // Expands the exercise library (adds MuscleGroup.CORE and fills out
+        // the other groups). INSERT OR IGNORE means re-running the seed over
+        // an existing library adds only the new rows.
+        internal val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                ExerciseSeed.seed(db)
+            }
+        }
+
         /**
          * Seeds a database created from scratch — a fresh install, a restore,
          * or connectedAndroidTest, which wipes app data on every run. The
@@ -259,7 +268,7 @@ abstract class LifeSyncDatabase : RoomDatabase() {
          */
         internal fun builder(context: Context, name: String) =
             Room.databaseBuilder(context.applicationContext, LifeSyncDatabase::class.java, name)
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                 .addCallback(SEED_CALLBACK)
 
         fun getInstance(context: Context): LifeSyncDatabase =
