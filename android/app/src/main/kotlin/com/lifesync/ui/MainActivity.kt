@@ -61,6 +61,7 @@ private sealed class Screen {
     data object Home : Screen()
     data object Log : Screen()
     data object Rest : Screen()
+    data object History : Screen()
     data object Settings : Screen()
     data object WorkoutHome : Screen()
 
@@ -193,6 +194,7 @@ class MainActivity : ComponentActivity() {
                                     onOpenFood = { screen = Screen.Log },
                                     onOpenWorkout = { screen = Screen.WorkoutHome },
                                     onOpenRest = { screen = Screen.Rest },
+                                    onOpenHistory = { screen = Screen.History },
                                     onOpenSettings = { screen = Screen.Settings },
                                     onRetryParse = { entryId ->
                                         lifecycleScope.launch {
@@ -201,6 +203,15 @@ class MainActivity : ComponentActivity() {
                                             toastMessage = "Retrying…"
                                         }
                                     },
+                                    zone = zone,
+                                )
+                            }
+
+                            is Screen.History -> {
+                                HistoryScreen(
+                                    meals = meals,
+                                    entries = entries,
+                                    onBack = { screen = Screen.Home },
                                     zone = zone,
                                 )
                             }

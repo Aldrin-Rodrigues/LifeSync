@@ -74,6 +74,7 @@ fun HomeScreen(
     onOpenFood: () -> Unit,
     onOpenWorkout: () -> Unit,
     onOpenRest: () -> Unit,
+    onOpenHistory: () -> Unit,
     onOpenSettings: () -> Unit,
     onRetryParse: (Long) -> Unit,
     zone: ZoneId = ZoneId.systemDefault(),
@@ -138,7 +139,7 @@ fun HomeScreen(
             LogButton("Log Rest Day", Icons.Filled.Bedtime, onOpenRest, Modifier.weight(1f))
         }
 
-        BottomNav(onOpenSettings = onOpenSettings)
+        BottomNav(onOpenHistory = onOpenHistory, onOpenSettings = onOpenSettings)
     }
 }
 
@@ -263,14 +264,20 @@ private fun LogButton(label: String, icon: androidx.compose.ui.graphics.vector.I
 }
 
 @Composable
-private fun BottomNav(onOpenSettings: () -> Unit) {
+private fun BottomNav(onOpenHistory: () -> Unit, onOpenSettings: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .background(NocturneColors.Surface),
     ) {
         NavItem("Today", Icons.Filled.Home, selected = true, modifier = Modifier.weight(1f))
-        NavItem("History", Icons.AutoMirrored.Filled.List, selected = false, modifier = Modifier.weight(1f))
+        NavItem(
+            "History",
+            Icons.AutoMirrored.Filled.List,
+            selected = false,
+            modifier = Modifier.weight(1f),
+            onClick = onOpenHistory,
+        )
         NavItem(
             "Settings",
             Icons.Filled.Settings,
