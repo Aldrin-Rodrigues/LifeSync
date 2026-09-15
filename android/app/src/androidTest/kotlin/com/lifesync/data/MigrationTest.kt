@@ -7,6 +7,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.lifesync.data.LifeSyncDatabase.Companion.MIGRATION_1_2
 import com.lifesync.data.LifeSyncDatabase.Companion.MIGRATION_2_3
 import com.lifesync.data.LifeSyncDatabase.Companion.MIGRATION_3_4
+import com.lifesync.data.LifeSyncDatabase.Companion.MIGRATION_4_5
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertEquals as assertEq
 import org.junit.Assert.assertNull
@@ -218,6 +219,34 @@ class MigrationTest {
         }
     }
 
+    // ── v4 -> v5: expanded exercise library (adds MuscleGroup.CORE) ─────────
+
+    /**
+     * Re-running the seed on an already-populated library must add the new
+     * rows and touch nothing else — `INSERT OR IGNORE` against the unique
+     * index on `name` is what makes that safe.
+     */
+    @Test
+    fun migrate4To5AddsNewExercisesWithoutDuplicating() {
+        helper.createDatabase(TEST_DB, 3).close()
+        helper.runMigrationsAndValidate(TEST_DB, 4, true, MIGRATION_3_4).close()
+
+        val db = helper.runMigrationsAndValidate(TEST_DB, 5, true, MIGRATION_4_5)
+
+        db.query("SELECT COUNT(*) FROM exercises").use {
+            it.moveToFirst()
+            assertEquals(ExerciseSeed.EXERCISES.size, it.getInt(0))
+        }
+        db.query("SELECT COUNT(*) FROM exercises WHERE muscleGroup = 'core'").use {
+            it.moveToFirst()
+            assertTrue(it.getInt(0) > 0)
+        }
+        db.query("SELECT COUNT(DISTINCT name) FROM exercises").use {
+            it.moveToFirst()
+            assertEquals(ExerciseSeed.EXERCISES.size, it.getInt(0))
+        }
+    }
+
     /**
      * The upgrade path and the fresh-install path seed from the same function,
      * so they cannot drift — but only a test proves the callback is actually
@@ -228,7 +257,8 @@ class MigrationTest {
     fun freshInstallSeedsTheSameLibraryAsTheMigration() {
         val migrated = helper.createDatabase(TEST_DB, 3).let {
             it.close()
-            helper.runMigrationsAndValidate(TEST_DB, 4, true, MIGRATION_3_4)
+            helper.runMigrationsAndValidate(TEST_DB, 4, true, MIGRATION_3_4).close()
+            helper.runMigrationsAndValidate(TEST_DB, 5, true, MIGRATION_4_5)
         }
         val fromMigration = namesIn(migrated)
 

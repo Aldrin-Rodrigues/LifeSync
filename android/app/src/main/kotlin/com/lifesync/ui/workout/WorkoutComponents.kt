@@ -20,6 +20,7 @@ import androidx.compose.material.icons.filled.ChangeHistory
 import androidx.compose.material.icons.filled.DirectionsWalk
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Rowing
+import androidx.compose.material.icons.filled.SelfImprovement
 import androidx.compose.material.icons.filled.SportsMma
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -213,6 +214,7 @@ private fun iconFor(group: MuscleGroup): ImageVector = when (group) {
     MuscleGroup.LEGS -> Icons.Filled.DirectionsWalk
     MuscleGroup.SHOULDERS -> Icons.Filled.ChangeHistory
     MuscleGroup.ARMS -> Icons.Filled.SportsMma
+    MuscleGroup.CORE -> Icons.Filled.SelfImprovement
 }
 
 /** `.card` — surface ground, `--radius-md`, `--space-3` padding. */
